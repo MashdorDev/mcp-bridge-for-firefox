@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Any number of Claude sessions can share Firefox.** A server started without `--port` still takes 8765, or the first free port up to 8769, and past those any free port, so a sixth session no longer exits with "address already in use". Each one lists itself as `<pid>.json` in `~/.config/mcp-bridge-for-firefox/servers/` and removes the file when it exits. The add-on asks the native host for that list every 5 seconds, drops servers whose process is gone, and connects to each one. A profile set to a port other than 8765 (a fixed `--port` server for one profile) keeps to that port and the ones after it, and a server started with `--port` is not listed. Before an add-on connects, tools say which port and pid the server has and, when it moved past 8769, that an older add-on will not find it, where they used to say only "No extension connection available". (FOXMCP-1, FOXMCP-2, FOXMCP-4)
+
 ## [1.16.0] - 2026-11-08
 
 ### Added
