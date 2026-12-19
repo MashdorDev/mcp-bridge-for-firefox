@@ -456,6 +456,7 @@ class FoxMCPServer:
         if not self.servers_dir:
             return
         try:
+            live_servers(self.servers_dir, prune=True)  # what killed servers left behind
             self.registry_file = register_server(self.port, self.servers_dir)
             logger.info(f"Listed for the add-on in {self.registry_file}")
         except OSError as e:

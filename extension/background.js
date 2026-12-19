@@ -453,8 +453,9 @@ function connectExtraServer(port) {
         console.log(`Lost the additional MCP server on port ${port} (close code ${event.code})`);
       }
       if (extraSockets.get(port) === socket) extraSockets.delete(port);
-      // Gone from the registry, or restarted on another port
-      if (listedPorts.includes(port)) lastServerList = 0;
+      // Gone from the registry, or restarted on another port. Not for one that
+      // never opened: a stale entry is tried again at the next list, not every tick
+      if (opened && listedPorts.includes(port)) lastServerList = 0;
       updateBadge();
       giveTabsBackOf(socket);
       agentWindowOf.delete(socket);

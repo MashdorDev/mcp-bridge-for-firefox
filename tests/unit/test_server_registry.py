@@ -26,7 +26,7 @@ def test_a_registered_server_is_listed(tmp_path):
     assert [s['port'] for s in live_servers(str(tmp_path))] == [9123]
 
 
-def test_a_dead_server_is_dropped_and_its_file_removed(tmp_path):
+def test_a_dead_server_is_dropped_and_a_server_removes_its_file(tmp_path):
     live = register_server(9001, str(tmp_path), pid=111)
     dead = register_server(9002, str(tmp_path), pid=222)
     (tmp_path / 'junk.json').write_text('not json')
@@ -34,6 +34,8 @@ def test_a_dead_server_is_dropped_and_its_file_removed(tmp_path):
     servers = live_servers(str(tmp_path), is_running=lambda pid: pid == 111)
 
     assert [(s['pid'], s['port']) for s in servers] == [(111, 9001)]
+    assert os.path.exists(dead), "the native host only reads"
+    live_servers(str(tmp_path), is_running=lambda pid: pid == 111, prune=True)
     assert os.path.exists(live) and not os.path.exists(dead)
 
 

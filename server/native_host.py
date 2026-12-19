@@ -90,8 +90,13 @@ def process_is_running(pid: int) -> bool:
     return True
 
 
-def live_servers(servers_dir: str = SERVERS_DIR, is_running=process_is_running) -> list:
-    """The registered servers whose process still runs; files of the others are removed"""
+def live_servers(servers_dir: str = SERVERS_DIR, is_running=process_is_running, prune: bool = False) -> list:
+    """The registered servers whose process still runs
+
+    With prune, the files of the others are removed. Only servers prune: Firefox
+    may run this host where it cannot see their pids (Snap, Flatpak), and would
+    otherwise empty the registry.
+    """
     try:
         names = os.listdir(servers_dir)
     except OSError:
@@ -108,10 +113,11 @@ def live_servers(servers_dir: str = SERVERS_DIR, is_running=process_is_running) 
         except (OSError, ValueError, KeyError, TypeError):
             continue
         if not is_running(pid):
-            try:
-                os.remove(path)
-            except OSError:
-                pass
+            if prune:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
             continue
         servers.append({'pid': pid, 'port': port, 'started': entry.get('started')})
     return sorted(servers, key=lambda s: s['port'])
