@@ -29,11 +29,11 @@ import uvicorn
 try:
     from .mcp_tools import FoxMCPTools, AGENT_CALL
     from .native_host import (PAIRING_TOKEN_FILE, SERVERS_DIR, ensure_pairing_token, live_servers,
-                              register_native_host, register_server)
+                              process_is_running, register_native_host, register_server)
 except ImportError:
     from mcp_tools import FoxMCPTools, AGENT_CALL
     from native_host import (PAIRING_TOKEN_FILE, SERVERS_DIR, ensure_pairing_token, live_servers,
-                             register_native_host, register_server)
+                             process_is_running, register_native_host, register_server)
 
 # Try to import port coordinator for dynamic port allocation
 try:
@@ -102,6 +102,10 @@ def find_available_port(start_port=3000, max_attempts=100):
 EXTRA_SERVER_PORTS = 4
 # Since agents last acted in a browser, how long an agent profile leaves it be
 AGENT_WORK_LASTS_S = 3600.0
+
+# How often a --stdio server checks that the client that launched it is still
+# there. uvx can keep stdin open after Claude dies, so EOF alone misses that.
+PARENT_CHECK_S = 3.0
 
 # A secret shared with each add-on, so neither side has to trust whoever holds
 # the port: any local process can listen on 8765 first, or claim to be the
@@ -1466,27 +1470,50 @@ class FoxMCPServer:
             self.websocket_server.wait_closed(),
             name="foxmcp-websocket"
         )
+        parent_task = asyncio.create_task(
+            wait_for_parent_to_end(os.getppid()),
+            name="foxmcp-parent"
+        )
+        tasks = (mcp_task, websocket_task, parent_task)
 
         try:
-            done, _ = await asyncio.wait(
-                {mcp_task, websocket_task},
-                return_when=asyncio.FIRST_COMPLETED
-            )
+            done, _ = await asyncio.wait(set(tasks), return_when=asyncio.FIRST_COMPLETED)
         finally:
-            for task in (mcp_task, websocket_task):
+            for task in tasks:
                 task.cancel()
 
             # Awaited, not just cancelled: _stop_websocket_server() below waits
             # for the port to be released, and a live stdio task still holding
-            # the connection open would make that wait pointless.
-            await asyncio.gather(mcp_task, websocket_task, return_exceptions=True)
+            # the connection open would make that wait pointless. The stdio
+            # task gets a bounded wait: its stdin read runs in a thread that
+            # cancelling cannot interrupt, so with uvx still holding stdin open
+            # after the client died it would never finish.
+            await asyncio.gather(websocket_task, parent_task, return_exceptions=True)
+            await asyncio.wait({mcp_task}, timeout=2.0)
             await self._stop()
+            if not mcp_task.done():
+                # Nothing left to answer, and the stuck read would also hang
+                # asyncio.run's own cleanup, so the process ends here
+                logger.info("FoxMCP server exited with its client")
+                logging.shutdown()
+                os._exit(0)
 
         # A tool that raised inside the transport is the client's problem to see,
         # so it is re-raised rather than logged as a clean shutdown.
         for task in done:
             if not task.cancelled() and task.exception() is not None:
                 raise task.exception()
+
+async def wait_for_parent_to_end(parent_pid: int, interval: float = PARENT_CHECK_S):
+    """Return once the process that launched this one is gone
+
+    On macOS and Linux an orphan is handed to launchd or init, so its parent
+    pid changes; on Windows it does not, so the old parent is also checked.
+    """
+    while os.getppid() == parent_pid and process_is_running(parent_pid):
+        await asyncio.sleep(interval)
+    logger.info(f"The client that started this server (pid {parent_pid}) is gone; stopping")
+
 
 async def main():
     """Main entry point"""
