@@ -14,6 +14,7 @@ import json
 import logging
 import re
 import secrets
+import signal
 import socket
 import sys
 import os
@@ -27,10 +28,12 @@ import websockets
 import uvicorn
 try:
     from .mcp_tools import FoxMCPTools, AGENT_CALL
-    from .native_host import PAIRING_TOKEN_FILE, ensure_pairing_token, register_native_host
+    from .native_host import (PAIRING_TOKEN_FILE, SERVERS_DIR, ensure_pairing_token, live_servers,
+                              register_native_host, register_server)
 except ImportError:
     from mcp_tools import FoxMCPTools, AGENT_CALL
-    from native_host import PAIRING_TOKEN_FILE, ensure_pairing_token, register_native_host
+    from native_host import (PAIRING_TOKEN_FILE, SERVERS_DIR, ensure_pairing_token, live_servers,
+                             register_native_host, register_server)
 
 # Try to import port coordinator for dynamic port allocation
 try:
@@ -92,8 +95,10 @@ def find_available_port(start_port=3000, max_attempts=100):
 
 # How many ports after the configured one a server may move to when that one is
 # taken. Each MCP client launches a server of its own under --stdio, so a second
-# Claude session would otherwise find no port and no browser. The extension
-# connects to every server on these ports, so each session gets its own.
+# Claude session would otherwise find no port and no browser. Add-ons before
+# 1.17 connect only to these; later ones also find servers in the registry
+# (SERVERS_DIR), so a server that registers takes any free port once these are
+# held, and there is no limit on sessions.
 EXTRA_SERVER_PORTS = 4
 # Since agents last acted in a browser, how long an agent profile leaves it be
 AGENT_WORK_LASTS_S = 3600.0
@@ -134,6 +139,21 @@ def port_is_free(port: int) -> bool:
                 continue  # no IPv6 on this machine
             return False
     return True
+
+
+def any_free_port() -> int:
+    """A port free on both IPv4 and IPv6 localhost
+
+    Not port 0 passed to the WebSocket server: "localhost" binds both, and each
+    socket would get a different port.
+    """
+    for _ in range(20):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(('127.0.0.1', 0))
+            port = sock.getsockname()[1]
+        if port_is_free(port):
+            return port
+    raise RuntimeError("Found no port free on both IPv4 and IPv6 localhost")
 
 
 @dataclass
@@ -188,9 +208,18 @@ class FoxMCPServer:
 
     def __init__(self, host: str = "localhost", port: int = 8765, mcp_port: int = None, start_mcp: bool = True,
                  disabled_tool_groups=None, enabled_tools=None, use_stdio: bool = False,
-                 pairing_token: Optional[str] = None, real_input_only: bool = False):
+                 pairing_token: Optional[str] = None, real_input_only: bool = False,
+                 servers_dir: Optional[str] = None):
         self.host = host
         self.port = port
+        # Where to list this server for the add-on (native_host.SERVERS_DIR), or
+        # None for one on a fixed port the add-on is set up for, such as a
+        # launchd service for one profile, which other profiles must not find
+        self.servers_dir = servers_dir
+        self.registry_file: Optional[str] = None
+        # The port asked for, when it and the EXTRA_SERVER_PORTS after it were
+        # all taken and this server moved to one only the registry names
+        self.first_port: Optional[int] = None
         self.pairing_token = pairing_token
         self.use_stdio = use_stdio
         # Refuse the scripted fallback for clicks, keys, typing, hovers and drags
@@ -400,11 +429,46 @@ class FoxMCPServer:
     def no_browser_reason(self) -> str:
         """Why there is no browser to act on, and what would fix it"""
         if self.active_browser is None or not self.active_browser_name:
-            return "No extension connection available"
+            if self.listening_since is None:
+                return "No extension connection available"
+            return self.never_connected_reason()
         others = ', '.join(f'"{b.name}"' for b in self.browsers.values())
         choice = f" Connected now: {others}; browsers_select one of them to act on it instead." if others else ""
         return (f'The selected browser "{self.active_browser_name}" is disconnected. Tools act on it again '
                 f'when it reconnects.{choice}')
+
+    def never_connected_reason(self) -> str:
+        """No add-on has connected since this server started: where it listens and who holds the first port"""
+        up_s = int(time.monotonic() - self.listening_since)
+        reason = (f"No extension connection: no Firefox add-on has connected to this server (port {self.port}, pid {os.getpid()}, "
+                  f"up {up_s} s). Check that Firefox is running with MCP Bridge enabled and paired.")
+        if self.first_port is not None:
+            holder = next((s['pid'] for s in live_servers(self.servers_dir)
+                           if s['port'] == self.first_port), None)
+            held = f" (port {self.first_port} is held by server pid {holder})" if holder else ""
+            reason += (f" Ports {self.first_port} to {self.first_port + EXTRA_SERVER_PORTS} were taken{held}, "
+                       "and an add-on older than 1.17 connects only to those; update the add-on, "
+                       "which finds servers on any port.")
+        return reason
+
+    def _register(self):
+        """List this server for the add-on, and remove the entry when the process ends"""
+        if not self.servers_dir:
+            return
+        try:
+            self.registry_file = register_server(self.port, self.servers_dir)
+            logger.info(f"Listed for the add-on in {self.registry_file}")
+        except OSError as e:
+            logger.warning(f"Could not list this server in {self.servers_dir}, so only an add-on "
+                           f"looking at port {self.port} finds it: {e}")
+
+    def _unregister(self):
+        if self.registry_file:
+            try:
+                os.remove(self.registry_file)
+            except OSError:
+                pass
+            self.registry_file = None
 
     def _handle_hello(self, websocket, data: Dict[str, Any]):
         """Name a connection and key it by the profile's id
@@ -1267,6 +1331,8 @@ class FoxMCPServer:
                 pass
             self.monitor_reaper_task = None
 
+        self._unregister()
+
         # Stop MCP server
         self._stop_mcp_server()
 
@@ -1316,13 +1382,21 @@ class FoxMCPServer:
             logger.info("MCP server disabled for this instance")
 
         # Another server already serving a browser keeps its port; this one takes
-        # the next free one, which the extension also connects to.
+        # the next free one, which the extension also connects to. Past those, a
+        # server in the registry takes any free port (0), which the add-on finds
+        # there.
         if not port_is_free(self.port):
             for candidate in range(self.port + 1, self.port + 1 + EXTRA_SERVER_PORTS):
                 if port_is_free(candidate):
                     logger.info(f"Port {self.port} is taken by another FoxMCP server; using {candidate}")
                     self.port = candidate
                     break
+            else:
+                if self.servers_dir:
+                    self.first_port = self.port
+                    self.port = any_free_port()
+                    logger.info(f"Ports {self.first_port} to {self.first_port + EXTRA_SERVER_PORTS} are taken; "
+                                f"using {self.port}, which the add-on finds in the registry")
 
         try:
             self.websocket_server = await websockets.serve(
@@ -1355,6 +1429,7 @@ class FoxMCPServer:
             raise
 
         self.listening_since = time.monotonic()
+        self._register()
         logger.info("FoxMCP WebSocket server is running...")
 
         if self.start_mcp and not self.use_stdio:
@@ -1417,8 +1492,11 @@ async def main():
     parser = argparse.ArgumentParser(description='FoxMCP Server - WebSocket server for browser extension')
     parser.add_argument('--host', default='localhost',
                         help='Host to bind to (default: localhost)')
-    parser.add_argument('--port', type=int, default=8765,
-                        help='WebSocket port (default: 8765)')
+    parser.add_argument('--port', type=int, default=None,
+                        help='WebSocket port. Without it the server takes 8765, or the first '
+                             'free one up to 8769, or any free port, and lists itself in '
+                             f'{SERVERS_DIR} so the add-on finds it. With it the server is '
+                             'not listed, and only an add-on set to this port connects.')
     parser.add_argument('--mcp-port', type=int, default=None,
                         help='MCP server port (default: 3000, dynamic allocation in tests)')
     parser.add_argument('--no-mcp', action='store_true',
@@ -1492,7 +1570,8 @@ async def main():
     try:
         server = FoxMCPServer(
             host=args.host,
-            port=args.port,
+            port=args.port or 8765,
+            servers_dir=None if args.port else SERVERS_DIR,
             mcp_port=args.mcp_port,
             start_mcp=not args.no_mcp,
             disabled_tool_groups=disabled_tool_groups,
@@ -1508,7 +1587,16 @@ async def main():
             logger.info("The Firefox add-on can read the pairing token through native messaging")
     except ValueError as e:
         parser.error(str(e))
-    await server.start_server()
+    # SIGTERM (launchd, a client stopping its servers) ends the server the way
+    # a closed stdin does, so its registry entry goes with it
+    if hasattr(signal, 'SIGTERM') and os.name != 'nt':
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, asyncio.current_task().cancel)
+    try:
+        await server.start_server()
+    except asyncio.CancelledError:
+        logger.info("Server stopped by SIGTERM")
+    finally:
+        server._unregister()
 
 def run():
     """Command-line entry point (the mcp-bridge-for-firefox command)"""

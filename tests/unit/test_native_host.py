@@ -90,6 +90,21 @@ def test_the_host_runs_as_firefox_starts_it(tmp_path):
     assert replies(done.stdout) == [{'pairing_token': 'from-the-file'}]
 
 
+def test_the_copied_host_lists_running_servers(tmp_path):
+    """The add-on finds servers on any port through the copied host (FOXMCP-4)"""
+    copy = tmp_path / 'native_host.py'
+    copy.write_text(open(native_host.__file__).read())
+    home = tmp_path / 'home'
+    servers = home / '.config' / 'mcp-bridge-for-firefox' / 'servers'
+    native_host.register_server(51234, str(servers))
+    env = {**os.environ, 'HOME': str(home), 'USERPROFILE': str(home)}
+
+    done = subprocess.run([sys.executable, str(copy)], input=framed({'get': 'servers'}),
+                          capture_output=True, env=env, timeout=30)
+
+    assert [(s['pid'], s['port']) for s in replies(done.stdout)[0]['servers']] == [(os.getpid(), 51234)]
+
+
 class FakeWinreg:
     HKEY_CURRENT_USER = 'HKCU'
     REG_SZ = 1
