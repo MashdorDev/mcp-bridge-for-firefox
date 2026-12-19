@@ -14,6 +14,7 @@ import pytest
 
 import test_imports  # Automatic path setup
 from server.native_host import answer, live_servers, register_server
+import server.server as server_module
 from server.server import EXTRA_SERVER_PORTS, FoxMCPServer
 
 
@@ -125,3 +126,23 @@ async def test_an_unlisted_server_still_fails_when_its_ports_are_taken(tmp_path)
     finally:
         for holder in holders:
             holder.close()
+
+
+# FOXMCP-3: a --stdio server stops, and so drops its registry file, once the
+# client that launched it is gone, even if uvx keeps its stdin open
+@pytest.mark.asyncio
+async def test_a_stdio_server_keeps_running_while_its_client_does():
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(server_module.wait_for_parent_to_end(os.getppid(), 0.01), 0.2)
+
+
+@pytest.mark.asyncio
+async def test_a_stdio_server_stops_once_it_is_reparented():
+    await asyncio.wait_for(server_module.wait_for_parent_to_end(os.getppid() + 1, 0.01), 1)
+
+
+@pytest.mark.asyncio
+async def test_a_stdio_server_stops_once_its_client_has_exited(monkeypatch):
+    # Windows keeps the old parent pid, so the process itself is checked
+    monkeypatch.setattr(server_module, 'process_is_running', lambda pid: False)
+    await asyncio.wait_for(server_module.wait_for_parent_to_end(os.getppid(), 0.01), 1)
