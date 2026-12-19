@@ -1,10 +1,12 @@
 """
-The pairing token for the Firefox add-on, over native messaging
+The pairing token and the list of running servers, over native messaging
 
-Firefox starts this file when the add-on asks for the token, so pairing needs
-nothing typed into the add-on's options. It answers {"get": "pairing-token"}
-with the contents of ~/.foxmcp/pairing-token and nothing else, and Firefox lets
-only the add-on named in the host manifest start it.
+Firefox starts this file when the add-on asks, so pairing needs nothing typed
+into the add-on's options. It answers {"get": "pairing-token"} with the
+contents of ~/.foxmcp/pairing-token, and {"get": "servers"} with the servers
+in the registry (SERVERS_DIR) whose process is still running, so the add-on
+can find a server on any port. Firefox lets only the add-on named in the host
+manifest start it.
 
 The server registers it at startup (register_native_host). It copies this
 file into ~/.foxmcp/native-host/ and runs it with the server's own Python, so
@@ -21,6 +23,7 @@ import os
 import secrets
 import struct
 import sys
+import time
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +32,11 @@ ADDON_ID = 'foxmcp@dorzairi.dev'
 FOXMCP_DIR = os.path.join(os.path.expanduser('~'), '.foxmcp')
 PAIRING_TOKEN_FILE = os.path.join(FOXMCP_DIR, 'pairing-token')
 TOKEN_REQUEST = {'get': 'pairing-token'}
+SERVERS_REQUEST = {'get': 'servers'}
+# Every server started without --port writes {pid, port, started} here as
+# <pid>.json and removes it on exit; one that was killed leaves its file, which
+# live_servers() drops once its process is gone
+SERVERS_DIR = os.path.join(os.path.expanduser('~'), '.config', 'mcp-bridge-for-firefox', 'servers')
 # A request is a few bytes; anything longer is not one
 MAX_REQUEST_BYTES = 1024
 
@@ -47,11 +55,81 @@ def ensure_pairing_token(path: str = PAIRING_TOKEN_FILE) -> str:
         return f.read().strip()
 
 
-def answer(request, token_path: str = PAIRING_TOKEN_FILE) -> dict:
-    """The reply to one request: the token for the one request there is"""
-    if request != TOKEN_REQUEST:
-        return {'error': 'unknown request'}
-    return {'pairing_token': ensure_pairing_token(token_path)}
+def register_server(port: int, servers_dir: str = SERVERS_DIR, pid: int = None) -> str:
+    """Add this process's server to the registry; returns the file to remove on exit"""
+    pid = pid or os.getpid()
+    os.makedirs(servers_dir, exist_ok=True)
+    path = os.path.join(servers_dir, f'{pid}.json')
+    # Written whole and then renamed, so a reader never sees half a file
+    temp = f'{path}.tmp'
+    with open(temp, 'w') as f:
+        json.dump({'pid': pid, 'port': port, 'started': time.time()}, f)
+    os.replace(temp, path)
+    return path
+
+
+def process_is_running(pid: int) -> bool:
+    if sys.platform == 'win32':
+        # os.kill(pid, 0) would end the process on Windows
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            return bool(kernel32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == 259
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # running, as another user
+    return True
+
+
+def live_servers(servers_dir: str = SERVERS_DIR, is_running=process_is_running, prune: bool = False) -> list:
+    """The registered servers whose process still runs
+
+    With prune, the files of the others are removed. Only servers prune: Firefox
+    may run this host where it cannot see their pids (Snap, Flatpak), and would
+    otherwise empty the registry.
+    """
+    try:
+        names = os.listdir(servers_dir)
+    except OSError:
+        return []
+    servers = []
+    for name in names:
+        if not name.endswith('.json'):
+            continue
+        path = os.path.join(servers_dir, name)
+        try:
+            with open(path) as f:
+                entry = json.load(f)
+            pid, port = int(entry['pid']), int(entry['port'])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if not is_running(pid):
+            if prune:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+            continue
+        servers.append({'pid': pid, 'port': port, 'started': entry.get('started')})
+    return sorted(servers, key=lambda s: s['port'])
+
+
+def answer(request, token_path: str = PAIRING_TOKEN_FILE, servers_dir: str = SERVERS_DIR) -> dict:
+    """The reply to one request"""
+    if request == TOKEN_REQUEST:
+        return {'pairing_token': ensure_pairing_token(token_path)}
+    if request == SERVERS_REQUEST:
+        return {'servers': live_servers(servers_dir)}
+    return {'error': 'unknown request'}
 
 
 def serve_one(stdin, stdout, token_path: str = PAIRING_TOKEN_FILE) -> bool:

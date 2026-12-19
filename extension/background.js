@@ -419,7 +419,7 @@ const EXTRA_SERVER_RESCAN_FOR_MS = 60000;
 const EXTRA_SERVER_HELD_MS = 10000;
 const extraSockets = new Map(); // port -> socket
 const extraServersLost = new Map(); // port -> when its open connection first dropped
-let extraScanRunning = false;
+const scansRunning = new Set(); // 'ports', 'listed'
 let lastExtraScan = 0;
 
 function connectExtraServer(port) {
@@ -453,6 +453,9 @@ function connectExtraServer(port) {
         console.log(`Lost the additional MCP server on port ${port} (close code ${event.code})`);
       }
       if (extraSockets.get(port) === socket) extraSockets.delete(port);
+      // Gone from the registry, or restarted on another port. Not for one that
+      // never opened: a stale entry is tried again at the next list, not every tick
+      if (opened && listedPorts.includes(port)) lastServerList = 0;
       updateBadge();
       giveTabsBackOf(socket);
       agentWindowOf.delete(socket);
@@ -463,23 +466,74 @@ function connectExtraServer(port) {
   });
 }
 
-async function scanExtraServers(ports) {
-  if (extraScanRunning) return;
-  extraScanRunning = true;
+// Servers started without --port list themselves in a registry on this
+// computer, which the native host reads (live_servers in native_host.py), so
+// they can be on any port and there is no limit on how many. The list is read
+// every SERVER_LIST_MS and again when a listed server drops or refuses. A host
+// older than 1.17 answers with an error, and only the ports above are tried.
+const SERVER_LIST_MS = 5000;
+const REGISTRY_PROFILE_PORT = 8765;
+let listedPorts = [];
+let lastServerList = 0;
+let serverListLookup = null; // the sendNativeMessage promise still waiting, if any
+
+async function refreshServerList() {
+  lastServerList = Date.now();
+  // A hung host must not get a second process (see findPairingToken)
+  serverListLookup ??= browser.runtime.sendNativeMessage(NATIVE_HOST, { get: 'servers' })
+    .finally(() => { serverListLookup = null; });
+  try {
+    const reply = await Promise.race([
+      serverListLookup,
+      new Promise((resolve, reject) => setTimeout(reject, NATIVE_HOST_LIMIT_MS, new Error('no answer'))),
+    ]);
+    listedPorts = (Array.isArray(reply?.servers) ? reply.servers : [])
+      .map(server => Number(server?.port))
+      .filter(port => Number.isInteger(port) && port > 0 && port < 65536 && port !== CONFIG.port);
+  } catch (error) {
+    listedPorts = [];
+  }
+  return listedPorts;
+}
+
+async function connectListedServers() {
+  // A profile set to its own port (a fixed server for one profile, such as a
+  // launchd service) keeps to that port and the ones after it, as before: the
+  // registry lists every Claude session's server, and those sessions should
+  // not find a profile kept apart from them
+  if (CONFIG.port !== REGISTRY_PROFILE_PORT) {
+    lastServerList = Date.now();
+    return;
+  }
+  const ports = await refreshServerList();
+  if (ports.length) scanExtraServers(ports, { listed: true });
+}
+
+// A scan of the ports above and one of listed servers run apart, so a slow
+// probe of an empty port does not hold up servers known to be running
+async function scanExtraServers(ports, { listed = false } = {}) {
+  const kind = listed ? 'listed' : 'ports';
+  if (scansRunning.has(kind)) return;
+  scansRunning.add(kind);
   try {
     for (const port of ports) {
-      if (!websocket || websocket.readyState !== WebSocket.OPEN) return;
+      // Listed servers are running, so trying them is quick and needs no
+      // main connection to go first
+      if (!listed && (!websocket || websocket.readyState !== WebSocket.OPEN)) return;
       const existing = extraSockets.get(port);
       if (!existing || existing.readyState === WebSocket.CLOSED) await connectExtraServer(port);
     }
   } finally {
-    extraScanRunning = false;
+    scansRunning.delete(kind);
   }
 }
 
 setInterval(() => {
   const now = Date.now();
-  if (now - lastExtraScan >= EXTRA_SERVER_SCAN_MS && !extraScanRunning) {
+  if (now - lastServerList >= SERVER_LIST_MS && !serverListLookup) {
+    connectListedServers().catch(error => console.error('Could not read the server list:', error));
+  }
+  if (now - lastExtraScan >= EXTRA_SERVER_SCAN_MS && !scansRunning.has('ports')) {
     lastExtraScan = now;
     scanExtraServers(Array.from({ length: settings.extraServerPorts }, (_, i) => CONFIG.port + 1 + i));
     return;
