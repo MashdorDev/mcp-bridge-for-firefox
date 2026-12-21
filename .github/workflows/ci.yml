@@ -188,7 +188,7 @@ jobs:
           import asyncio
           from fastmcp import Client
 
-          EXPECTED = 69
+          EXPECTED = 71
 
           async def main():
               async with Client("http://localhost:13000/mcp/") as client:
@@ -233,7 +233,7 @@ jobs:
           from fastmcp import Client
           from fastmcp.client.transports import PythonStdioTransport
 
-          EXPECTED = 69
+          EXPECTED = 71
 
           async def main():
               transport = PythonStdioTransport(
