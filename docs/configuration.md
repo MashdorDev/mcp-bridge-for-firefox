@@ -47,15 +47,17 @@ Code starts it in every session.
 **Register the server directly** (needs uv):
 
 ```bash
-claude mcp add firefox -- uvx --from git+https://github.com/MashdorDev/mcp-bridge-for-firefox@v1.11.1 mcp-bridge-for-firefox --stdio
+claude mcp add firefox -- uvx --from git+https://github.com/MashdorDev/mcp-bridge-for-firefox@v1.17.0 mcp-bridge-for-firefox --stdio
 ```
 
 `uvx` downloads the tagged release, installs it as a Python package (see
 `pyproject.toml`) and runs its `mcp-bridge-for-firefox` command, so there is
 nothing to clone. The plugin runs the same command.
 
-After either, restart Claude Code, or reconnect the server under `/mcp`, for the
-browser tools to appear. Clients that read an `mcp.json` (Cursor, Claude Desktop,
+After either, start a new Claude Code session for the browser tools to appear
+(`claude --continue` keeps the conversation). Reconnecting under `/mcp` is not
+enough: a session that was already running never loads the new tools, even while
+`claude mcp list` shows the server as connected. Clients that read an `mcp.json` (Cursor, Claude Desktop,
 VS Code) take the same command:
 
 ```json
@@ -63,7 +65,7 @@ VS Code) take the same command:
   "mcpServers": {
     "firefox": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/MashdorDev/mcp-bridge-for-firefox@v1.11.1", "mcp-bridge-for-firefox", "--stdio"]
+      "args": ["--from", "git+https://github.com/MashdorDev/mcp-bridge-for-firefox@v1.17.0", "mcp-bridge-for-firefox", "--stdio"]
     }
   }
 }
@@ -682,7 +684,7 @@ To keep profiles fully apart instead, give each its own port in the options page
 and run one server per port, each as its own MCP entry:
 
 ```bash
-claude mcp add firefox-work -- uvx --from git+https://github.com/MashdorDev/mcp-bridge-for-firefox@v1.11.1 mcp-bridge-for-firefox --stdio --port 8775
+claude mcp add firefox-work -- uvx --from git+https://github.com/MashdorDev/mcp-bridge-for-firefox@v1.17.0 mcp-bridge-for-firefox --stdio --port 8775
 ```
 
 Pick a port outside 8765 to 8769, which the first entry's sessions use (see
@@ -771,9 +773,10 @@ your client: see [The reconnect gap](#the-reconnect-gap).
 
 ### Common Issues
 
-1. **Port already in use**: a server that finds 8765 taken moves to 8766 to 8769
-   by itself (see [Several sessions](#several-sessions)), so this error means all
-   five are taken, or a non-default `--port` and the four after it are.
+1. **Port already in use**: a server started without `--port` never stops on
+   this. It moves to 8766 to 8769, then to any free port (see
+   [Several sessions](#several-sessions)). The error means a server started with
+   `--port` found that port, and the four after it, taken.
    ```bash
    # Check what's using the port
    lsof -i :8765
@@ -787,7 +790,11 @@ your client: see [The reconnect gap](#the-reconnect-gap).
    - Verify extension configuration matches server ports
    - Check browser console for connection errors
 
-3. **MCP client connection issues**:
+3. **Tools missing right after installing the plugin**: the session that installed
+   it does not load them, even though `claude mcp list` shows the server as
+   connected. Start a new session; `claude --continue` keeps the conversation.
+
+4. **MCP client connection issues**:
    ```bash
    # Reach the MCP server
    curl http://localhost:3000

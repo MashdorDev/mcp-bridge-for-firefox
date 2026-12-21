@@ -69,7 +69,7 @@ claude plugin install firefox@mcp-bridge-for-firefox
 claude mcp add firefox -- uvx --from git+https://github.com/MashdorDev/mcp-bridge-for-firefox@v1.17.0 mcp-bridge-for-firefox --stdio
 ```
 
-Either way, restart Claude Code (or run `/mcp` and reconnect) for the browser tools to appear.
+Either way, the browser tools appear only in a new Claude Code session: quit and start it again (`claude --continue` keeps the conversation). Reconnecting under `/mcp` is not enough. A session that was already running never picks up the new tools, even while `claude mcp list` shows the server as connected.
 
 <details>
 <summary>Steps for an AI agent setting this up</summary>
@@ -77,7 +77,7 @@ Either way, restart Claude Code (or run `/mcp` and reconnect) for the browser to
 1. Make sure `uv` is installed (`uv --version`). If not, install it: `curl -LsSf https://astral.sh/uv/install.sh | sh` on macOS and Linux, `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"` on Windows.
 2. Install the plugin: `claude plugin marketplace add MashdorDev/mcp-bridge-for-firefox`, then `claude plugin install firefox@mcp-bridge-for-firefox`. If plugins are not available, run the `claude mcp add firefox -- uvx ...` command above instead.
 3. Check that `claude mcp list` shows the firefox server.
-4. Tell the person to install the Firefox add-on if they have not (step 1), and to restart Claude Code or reconnect it under `/mcp`.
+4. Tell the person to install the Firefox add-on if they have not (step 1), and to start a new Claude Code session (`claude --continue` keeps the conversation). The tools do not load into the session that installed the plugin, so do not keep retrying or searching for them there.
 
 </details>
 
