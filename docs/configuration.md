@@ -106,8 +106,35 @@ Options:
   --enable-tools TOOL[,TOOL...]
                        Individual tools to register anyway (default: none)
   --real-input-only    Never fall back to scripted events (also FOXMCP_REAL_INPUT_ONLY=1)
+  --launch-firefox [PROFILE]
+                       Start Firefox when a tool finds no browser connected
+                       (also FOXMCP_LAUNCH_FIREFOX=1 or =PROFILE)
   -h, --help           Show help message
 ```
+
+## Starting Firefox
+
+When no browser is connected, an agent can call `browsers_open` to start Firefox
+(or `browsers_open profile="Agent"` for a named profile) and wait for its
+add-on, instead of asking you to open it. A profile started this way gets no
+command-line options: one whose shortcut adds `--remote-debugging-port` for real
+input starts without it, so start that one from its shortcut instead.
+
+`--launch-firefox` (or `FOXMCP_LAUNCH_FIREFOX=1` in the client's environment)
+does that without the agent asking: the first tool that finds no browser starts
+Firefox's default profile and waits up to 30 seconds for it. Give a profile name
+instead of `1` to start that profile. It is off by default, because a closed
+Firefox is sometimes closed on purpose. Right after the server starts, and after a
+Firefox drops (as it does for a moment when the add-on updates), it first gives a
+running Firefox its 35 seconds to find the server, so it does not open a second
+window. While another Firefox is connected it starts nothing, and the agent can
+`browsers_select` that one. It only starts Firefox before any browser has been in
+use: once the agent has worked in one and it closes, tools wait for that one as
+before, because the agent's tab ids belong to it. If no add-on connects, it says why and does not try again
+for a minute.
+
+Firefox is found on PATH, then where its installer puts it. Set `FOXMCP_FIREFOX`
+to the program's full path for any other place.
 
 ## Real input only
 
