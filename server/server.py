@@ -1602,7 +1602,7 @@ class FoxMCPServer:
             name="foxmcp-websocket"
         )
         parent_task = asyncio.create_task(
-            wait_for_parent_to_end(os.getppid()),
+            wait_for_parent_to_end(client_pid()),
             name="foxmcp-parent"
         )
         tasks = (mcp_task, websocket_task, parent_task)
@@ -1635,14 +1635,117 @@ class FoxMCPServer:
             if not task.cancelled() and task.exception() is not None:
                 raise task.exception()
 
+# Programs that only start this server for the client, and outlive it: uv's
+# trampoline for the console script, uvx and uv. A venv's python.exe is one too
+# (it starts the base Python and waits), but only when it is a venv's: a client
+# written in Python is also python.exe.
+WINDOWS_LAUNCHERS = {'uv.exe', 'uvx.exe', 'mcp-bridge-for-firefox.exe'}
+WINDOWS_PYTHONS = {'python.exe', 'pythonw.exe'}
+
+
+def windows_program_path(pid: int) -> Optional[str]:
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return None
+    try:
+        size = wintypes.DWORD(32768)
+        path = ctypes.create_unicode_buffer(size.value)
+        return path.value if kernel32.QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(size)) else None
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def is_venv_python(path: Optional[str]) -> bool:
+    """A venv's Scripts\\python.exe, which only starts the base Python"""
+    return bool(path) and os.path.isfile(os.path.join(os.path.dirname(os.path.dirname(path)), 'pyvenv.cfg'))
+
+
+def windows_processes() -> Dict[int, tuple]:
+    """Every running process, pid to (parent pid, program name in lower case)"""
+    import ctypes
+    from ctypes import wintypes
+
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [('dwSize', wintypes.DWORD), ('cntUsage', wintypes.DWORD),
+                    ('th32ProcessID', wintypes.DWORD), ('th32DefaultHeapID', ctypes.c_size_t),
+                    ('th32ModuleID', wintypes.DWORD), ('cntThreads', wintypes.DWORD),
+                    ('th32ParentProcessID', wintypes.DWORD), ('pcPriClassBase', ctypes.c_long),
+                    ('dwFlags', wintypes.DWORD), ('szExeFile', ctypes.c_wchar * 260)]
+
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    snapshot = kernel32.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+    if snapshot in (None, wintypes.HANDLE(-1).value):
+        return {}
+    processes = {}
+    try:
+        entry = PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(entry)
+        found = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+        while found:
+            processes[entry.th32ProcessID] = (entry.th32ParentProcessID, entry.szExeFile.lower())
+            found = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+    finally:
+        kernel32.CloseHandle(snapshot)
+    return processes
+
+
+def client_pid(processes: Optional[Dict[int, tuple]] = None, program_path=None) -> int:
+    """The process whose end should end this --stdio server
+
+    The parent, except on Windows when the parent is only a launcher: it
+    stays alive when the client dies, so watching it never fired there.
+    """
+    pid = os.getppid()
+    if sys.platform != 'win32' and processes is None:
+        return pid
+    processes = windows_processes() if processes is None else processes
+    program_path = program_path or windows_program_path
+    # uvx, uv, the trampoline and the venv's python.exe are 4, and a package
+    # manager's shim for uvx one more; the bound only stops a loop
+    for _ in range(10):
+        parent, name = processes.get(pid, (None, None))
+        launcher = name in WINDOWS_LAUNCHERS or (name in WINDOWS_PYTHONS and is_venv_python(program_path(pid)))
+        if not launcher or not parent:
+            break
+        pid = parent
+    return pid
+
+
 async def wait_for_parent_to_end(parent_pid: int, interval: float = PARENT_CHECK_S):
-    """Return once the process that launched this one is gone
+    """Return once the client that launched this server is gone
 
     On macOS and Linux an orphan is handed to launchd or init, so its parent
-    pid changes; on Windows it does not, so the old parent is also checked.
+    pid changes; on Windows it does not, and the pid watched may be a
+    grandparent, so there it is whether that process still runs.
     """
-    while os.getppid() == parent_pid and process_is_running(parent_pid):
-        await asyncio.sleep(interval)
+    if sys.platform == 'win32':
+        # Held open, so Windows cannot give the pid to another program
+        # while this waits, which a check by pid alone would take for the client
+        import ctypes
+        kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        handle = kernel32.OpenProcess(0x00100000, False, parent_pid)  # SYNCHRONIZE
+        if not handle:
+            if ctypes.get_last_error() != 87:  # ERROR_INVALID_PARAMETER: no such process
+                # Running, but not ours to open (another user's): stdin's end
+                # is left to stop the server, as before this watch
+                logger.info(f"Cannot watch the client (pid {parent_pid}), error {ctypes.get_last_error()}")
+                await asyncio.Event().wait()
+            logger.info(f"The client that started this server (pid {parent_pid}) is gone; stopping")
+            return
+        try:
+            # Signalled when it exits, whatever its exit code; GetExitCodeProcess
+            # can't tell exit code 259 from still running
+            while kernel32.WaitForSingleObject(handle, 0) != 0:  # WAIT_OBJECT_0
+                await asyncio.sleep(interval)
+        finally:
+            kernel32.CloseHandle(handle)
+    else:
+        while os.getppid() == parent_pid and process_is_running(parent_pid):
+            await asyncio.sleep(interval)
     logger.info(f"The client that started this server (pid {parent_pid}) is gone; stopping")
 
 

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **On Windows a `--stdio` server exits when its client is gone.** The 1.17.0 check watched the server's parent, which on Windows is the venv's python.exe or uv's launcher, and that stays alive after Claude exits. The server now watches the first process above those launchers, so it stops within about 3 seconds even when something keeps its input open. (FOXMCP-9)
+
 ## [1.18.0] - 2026-12-21
 
 Firefox asks once, when the add-on updates, for the new permission to "Download files and read and modify the browser's download history". The add-on only reads downloads, for the two download tools below.
