@@ -1087,7 +1087,7 @@ async function handleTabsAction(id, action, data) {
         const tabs = await browser.tabs.query(tabQuery);
         // Include all tabs, even about:blank for debugging
         sendResponse(id, action, {
-          tabs: tabs.map(tab => ({url: tab.url, id: tab.id, title: tab.title, active: tab.active, windowId: tab.windowId, pinned: tab.pinned, index: tab.index})),
+          tabs: tabs.map(tab => ({url: tab.url, id: tab.id, title: tab.title, active: tab.active, windowId: tab.windowId, pinned: tab.pinned, index: tab.index, status: tab.status})),
           debug: {
             totalFound: tabs.length,
             tabUrls: tabs.map(tab => tab.url)
@@ -1826,6 +1826,13 @@ async function sendMessageWithRetry(tabId, message, maxRetries = 5, delayMs = 20
         }
       }
       if (attempt === maxRetries) {
+        // A page that never finished loading (an unreachable site) has nothing
+        // to answer, and needs a different next step from one that loaded
+        const now = await browser.tabs.get(tabId).catch(() => null);
+        if (now && now.status === 'loading') {
+          const untitled = !now.title || now.title === now.url ? ' and has no title yet' : '';
+          throw new Error(`Tab ${tabId} did not answer: Firefox is still loading it${untitled}, so the site may be slow or unreachable. navigation_reload or tabs_close clears it`);
+        }
         throw new Error(`Content script not available after ${maxRetries} attempts: ${error.message}`);
       }
 
