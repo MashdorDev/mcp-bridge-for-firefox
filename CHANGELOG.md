@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.1] - 2026-12-21
+
 ### Added
 - **A predefined script reads the page's console.** `predefined-ex/read-console.py` records what a page logs and its uncaught errors from the first call on, for `content_execute_predefined`. Ported from upstream FoxMCP. (FOXMCP-7, #98)
 

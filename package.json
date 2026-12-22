@@ -1,6 +1,6 @@
 {
   "name": "foxmcp",
-  "version": "1.18.0",
+  "version": "1.18.1",
   "description": "Firefox browser automation via Model Context Protocol (MCP)",
   "main": "server/server.py",
   "scripts": {
