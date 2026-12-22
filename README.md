@@ -66,7 +66,7 @@ claude plugin install firefox@mcp-bridge-for-firefox
 **Or register the server directly** (needs [uv](https://docs.astral.sh/uv/)):
 
 ```bash
-claude mcp add firefox -- uvx --from git+https://github.com/MashdorDev/mcp-bridge-for-firefox@v1.17.0 mcp-bridge-for-firefox --stdio
+claude mcp add firefox -- uvx --from git+https://github.com/MashdorDev/mcp-bridge-for-firefox@v1.18.0 mcp-bridge-for-firefox --stdio
 ```
 
 Either way, the browser tools appear only in a new Claude Code session: quit and start it again (`claude --continue` keeps the conversation). Reconnecting under `/mcp` is not enough. A session that was already running never picks up the new tools, even while `claude mcp list` shows the server as connected.
@@ -88,7 +88,7 @@ Any client that reads an `mcp.json` (Cursor, Claude Desktop, VS Code):
   "mcpServers": {
     "firefox": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/MashdorDev/mcp-bridge-for-firefox@v1.17.0", "mcp-bridge-for-firefox", "--stdio"]
+      "args": ["--from", "git+https://github.com/MashdorDev/mcp-bridge-for-firefox@v1.18.0", "mcp-bridge-for-firefox", "--stdio"]
     }
   }
 }
