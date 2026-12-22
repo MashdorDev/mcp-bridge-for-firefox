@@ -154,7 +154,7 @@ async def test_a_stdio_server_stops_once_its_client_has_exited(monkeypatch):
 @pytest.mark.asyncio
 async def test_a_stdio_server_on_windows_stops_when_the_watched_process_exits():
     if sys.platform != 'win32':
-        pytest.skip("Windows holds the client's process handle")
+        pytest.skip("Windows only: it holds the client's process handle")
     # 259 is also what Windows reports for a process still running
     child = await asyncio.create_subprocess_exec(sys.executable, '-c', 'import time, sys; time.sleep(0.5); sys.exit(259)')
     await asyncio.wait_for(server_module.wait_for_parent_to_end(child.pid, 0.05), 5)
