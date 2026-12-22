@@ -1762,7 +1762,40 @@ browser.tabs.onRemoved.addListener(tabId => {
 });
 
 // Helper function to send message with retry logic for content script
+// Tabs Firefox restored after a restart, or unloaded to save memory, have no
+// page and so no content script: nothing answers until they are loaded. Reload
+// such a tab and wait for it, as the person clicking it would. Requests that
+// arrive while a tab is loading join that load, so it reloads once.
+// Ported from upstream FoxMCP (ThinkerYzu/foxmcp #33).
+const DISCARDED_LOAD_MS = 15000;
+const discardedTabLoads = new Map();
+
+function loadDiscardedTab(tab) {
+  const inProgress = discardedTabLoads.get(tab.id);
+  if (inProgress) return inProgress;
+  if (!tab.discarded) return Promise.resolve(tab);
+  const load = (async () => {
+    await browser.tabs.reload(tab.id);
+    const deadline = Date.now() + DISCARDED_LOAD_MS;
+    while (Date.now() < deadline) {
+      const current = await browser.tabs.get(tab.id);
+      if (!current.discarded && current.status === 'complete') return current;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    // Still loading (a request on the page that never ends): the content script
+    // may well answer already, so let the retries below try it
+    return browser.tabs.get(tab.id);
+  })().finally(() => discardedTabLoads.delete(tab.id));
+  discardedTabLoads.set(tab.id, load);
+  return load;
+}
+
 async function sendMessageWithRetry(tabId, message, maxRetries = 5, delayMs = 2000) {
+  // Loaded once, before the retries: waiting on every attempt could outlast the
+  // server's own request timeout, and a load that failed is not worth retrying
+  const initial = await browser.tabs.get(tabId).catch(() => null);
+  if (initial) await loadDiscardedTab(initial);
+
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
       // Check if tab exists and is accessible

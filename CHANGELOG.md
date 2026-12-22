@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **The agent can see downloads.** `content_list_downloads` lists the newest downloads with the path each was saved to, and `content_wait_for_download` waits for one to finish, for instance after clicking an export button, then says where the file is. It takes the newest download that started from 10 seconds before the call on, and never one an earlier wait already returned, so a fast one that already finished is not missed and an earlier export is not taken for the new one. Ported from upstream FoxMCP's download tools, which report through a receiver the agent has to run; here the call simply waits. The add-on gains the `downloads` permission, so Firefox asks once when it updates, and a new "See downloads and where they were saved" switch in the agent permissions. Downloads from private windows are never read. (FOXMCP-5, #98)
 
+### Fixed
+- **A tab Firefox unloaded can be read.** Tabs restored after a restart, or unloaded to save memory, have no page loaded, so reading or clicking in one failed with "Content script not available". The add-on now loads such a tab first, as the person clicking it would, and waits up to 15 seconds for it to finish before talking to the page; requests that arrive meanwhile share that one load. Ported from upstream FoxMCP. (FOXMCP-6, #98)
+
 ## [1.17.0] - 2026-12-21
 
 ### Added
