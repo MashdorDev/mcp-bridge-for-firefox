@@ -8,6 +8,7 @@ instead of failing
 import asyncio
 import json
 import os
+import sys
 import socket
 
 import pytest
@@ -137,12 +138,24 @@ async def test_a_stdio_server_keeps_running_while_its_client_does():
 
 
 @pytest.mark.asyncio
+@pytest.mark.skipif(sys.platform == 'win32', reason="Windows never reparents, and ignores a pid's low bits")
 async def test_a_stdio_server_stops_once_it_is_reparented():
     await asyncio.wait_for(server_module.wait_for_parent_to_end(os.getppid() + 1, 0.01), 1)
 
 
 @pytest.mark.asyncio
+@pytest.mark.skipif(sys.platform == 'win32', reason="Windows holds a handle instead; see the next test")
 async def test_a_stdio_server_stops_once_its_client_has_exited(monkeypatch):
-    # Windows keeps the old parent pid, so the process itself is checked
+    # A parent that exits before its orphan is reparented
     monkeypatch.setattr(server_module, 'process_is_running', lambda pid: False)
     await asyncio.wait_for(server_module.wait_for_parent_to_end(os.getppid(), 0.01), 1)
+
+
+@pytest.mark.asyncio
+async def test_a_stdio_server_on_windows_stops_when_the_watched_process_exits():
+    if sys.platform != 'win32':
+        pytest.skip("Windows holds the client's process handle")
+    # 259 is also what Windows reports for a process still running
+    child = await asyncio.create_subprocess_exec(sys.executable, '-c', 'import time, sys; time.sleep(0.5); sys.exit(259)')
+    await asyncio.wait_for(server_module.wait_for_parent_to_end(child.pid, 0.05), 5)
+    await child.wait()
