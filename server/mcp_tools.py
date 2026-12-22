@@ -2207,6 +2207,47 @@ class FoxMCPTools:
                 raise ToolError(str(e)) from e
             return f"Now acting on {chosen.name} (id {chosen.key[:8]})"
 
+        @self._tool()
+        async def browsers_open(profile: Optional[str] = None) -> str:
+            """Start Firefox when no browser is connected, or open another profile
+
+            Waits for the add-on in it to connect (up to 30 s), then acts on that
+            browser. Use it after "No browser is connected" instead of asking the
+            person to open Firefox.
+
+            Args:
+                profile: A Firefox profile name, as about:profiles lists it.
+                    Without one, Firefox's default profile, and only when no
+                    browser is connected: otherwise it would just open a window.
+            """
+            server = self.websocket_server
+            async with server.launch_lock:
+                # Before starting anything: a running Firefox finding this server
+                # meanwhile would otherwise be taken for the one started
+                connected = await server.await_reconnect()
+                if profile:
+                    same = next((b for b in server.browsers.values()
+                                 if b.said_hello and b.name.lower() == profile.strip().lower()), None)
+                    if same:
+                        server.select_browser(same.key)
+                        return f"{same.name} is already connected, and tools now act on it"
+                if connected and not profile:
+                    names = ", ".join(b.name for b in server.browsers.values() if b.said_hello and b.app == 'firefox')
+                    raise ToolError(f"Firefox is already connected ({names}). browsers_select one, or name a "
+                                    "profile to open another")
+                try:
+                    program, browser = await server.open_browser(profile)
+                except OSError as e:
+                    raise ToolError(f"Could not start Firefox: {e}") from e
+            if browser is None:
+                which = f' with profile "{profile}"' if profile else ""
+                maybe = (f", Firefox has no profile named \"{profile}\" and is showing its profile manager,"
+                         if profile else "")
+                raise ToolError(f"Started {program}{which}, but no add-on connected in 30 s. Either MCP Bridge is "
+                                f"not installed, enabled and paired in that profile{maybe} or that profile was "
+                                "already running and Firefox only opened a window in it")
+            return f"Started Firefox: {browser.name} connected, and tools now act on it"
+
     def _setup_debug_tools(self):
         """Setup connection diagnostics tools"""
 

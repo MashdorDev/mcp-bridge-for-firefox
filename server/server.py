@@ -27,11 +27,13 @@ from typing import Dict, Any, List, Optional
 import websockets
 import uvicorn
 try:
-    from .mcp_tools import FoxMCPTools, AGENT_CALL
+    from .mcp_tools import FoxMCPTools, AGENT_CALL, RECONNECT_WINDOW_S
+    from .launch import firefox_running, start_firefox
     from .native_host import (PAIRING_TOKEN_FILE, SERVERS_DIR, ensure_pairing_token, live_servers,
                               process_is_running, register_native_host, register_server)
 except ImportError:
-    from mcp_tools import FoxMCPTools, AGENT_CALL
+    from mcp_tools import FoxMCPTools, AGENT_CALL, RECONNECT_WINDOW_S
+    from launch import firefox_running, start_firefox
     from native_host import (PAIRING_TOKEN_FILE, SERVERS_DIR, ensure_pairing_token, live_servers,
                              process_is_running, register_native_host, register_server)
 
@@ -160,6 +162,12 @@ def any_free_port() -> int:
     raise RuntimeError("Found no port free on both IPv4 and IPv6 localhost")
 
 
+# How long a Firefox the server started has to load and pair its add-on
+BROWSER_OPEN_WAIT_S = 30.0
+# After starting Firefox for a request brought no browser, how long before
+# another request may try again, so a missing add-on is not a window per call
+LAUNCH_RETRY_S = 60.0
+
 # How long to ask Firefox about a tab whose page did not answer
 UNANSWERED_TAB_CHECK_S = 3.0
 
@@ -219,7 +227,7 @@ class FoxMCPServer:
     def __init__(self, host: str = "localhost", port: int = 8765, mcp_port: int = None, start_mcp: bool = True,
                  disabled_tool_groups=None, enabled_tools=None, use_stdio: bool = False,
                  pairing_token: Optional[str] = None, real_input_only: bool = False,
-                 servers_dir: Optional[str] = None):
+                 servers_dir: Optional[str] = None, launch_firefox: Optional[str] = None):
         self.host = host
         self.port = port
         # Where to list this server for the add-on (native_host.SERVERS_DIR), or
@@ -234,6 +242,15 @@ class FoxMCPServer:
         self.use_stdio = use_stdio
         # Refuse the scripted fallback for clicks, keys, typing, hovers and drags
         self.real_input_only = real_input_only
+        # Start Firefox when a request finds no browser: None is off, '' the
+        # default profile, anything else a profile name (--launch-firefox)
+        self.launch_firefox = launch_firefox
+        # One start at a time, shared by browsers_open and --launch-firefox
+        self.launch_lock = asyncio.Lock()
+        # When each Firefox dropped, by key, which its add-on may be about to undo
+        self.firefox_gone: Dict[str, float] = {}
+        self._launch_failed_at: Optional[float] = None
+        self._launch_problem = ""
         # Real input acts on whichever tab is showing, so one action at a time,
         # from activating its tab to the last event: another client activating
         # its tab mid-click would get this one's click. One lock rather than one
@@ -417,6 +434,8 @@ class FoxMCPServer:
         if browser is None:
             return
         del self.browsers[browser.key]
+        if browser.said_hello and browser.app == 'firefox':
+            self.firefox_gone[browser.key] = time.monotonic()
 
         # The extension clears its own monitors the moment a connection ends,
         # so records naming them have nothing left to reach.
@@ -435,6 +454,74 @@ class FoxMCPServer:
             return True
         return (self.active_browser not in self.browsers and not self.browser_chosen
                 and len(self.browsers) == 1)
+
+    def firefox_connected(self) -> bool:
+        """Whether any Firefox is connected, selected or not; Thunderbird does not count"""
+        return any(b.said_hello and b.app == 'firefox' for b in self.browsers.values())
+
+    async def await_reconnect(self) -> bool:
+        """Whether a Firefox is connected, after giving a running one the time its
+        add-on takes to come back, rather than start another window
+
+        That is after this server starts, and after a Firefox drops, as it
+        does for a moment when its add-on updates.
+        """
+        since = max([t for t in (self.listening_since,) if t is not None] + list(self.firefox_gone.values()),
+                    default=None)
+        left = RECONNECT_WINDOW_S - (time.monotonic() - since) if since is not None else 0
+        if left <= 0 or self.firefox_connected() or not await asyncio.to_thread(firefox_running):
+            return self.firefox_connected()
+        deadline = time.monotonic() + left
+        while not self.firefox_connected() and time.monotonic() < deadline:
+            await asyncio.sleep(0.25)
+        return self.firefox_connected()
+
+    async def open_browser(self, profile: Optional[str] = None, wait_s: Optional[float] = None):
+        """Start Firefox and wait for its add-on to say hello, then act on that browser
+
+        Returns the program started and the browser, or None for the browser when
+        no new one said hello in wait_s. Raises OSError when Firefox would not start.
+        """
+        started = time.monotonic()
+        known = {key for key, b in self.browsers.items() if b.said_hello}
+        # Connected ones keep their key, so known covers any that drop and come
+        # back during the wait. One that dropped shortly before may come back
+        # too, but only if a Firefox is still running; with none, a hello can
+        # only be the one started, though it is the profile that just closed.
+        back = set()
+        if await asyncio.to_thread(firefox_running):
+            back = {key for key, gone in self.firefox_gone.items() if gone >= started - RECONNECT_WINDOW_S}
+        program = await asyncio.to_thread(start_firefox, profile)
+        deadline = time.monotonic() + (BROWSER_OPEN_WAIT_S if wait_s is None else wait_s)
+        while time.monotonic() < deadline:
+            new = next((b for key, b in self.browsers.items()
+                        if b.said_hello and b.app == 'firefox' and key not in known | back), None)
+            if new:
+                self.active_browser, self.active_browser_name = new.key, new.name
+                self.browser_chosen = True
+                return program, new
+            await asyncio.sleep(0.25)
+        return program, None
+
+    async def _launch_for_request(self) -> bool:
+        """--launch-firefox: start Firefox for a request that found no browser"""
+        # One at a time: requests arriving together share one Firefox
+        async with self.launch_lock:
+            if await self.await_reconnect():
+                # Back, or another Firefox that browsers_select can choose: either
+                # way starting one would only open a window in a running profile
+                return bool(self.extension_connection)
+            if self._launch_failed_at is not None and time.monotonic() - self._launch_failed_at < LAUNCH_RETRY_S:
+                return False
+            try:
+                program, browser = await self.open_browser(self.launch_firefox or None)
+                self._launch_problem = "" if browser else (
+                    f" Started {program}, but no add-on connected in {BROWSER_OPEN_WAIT_S:.0f} s: check MCP Bridge "
+                    "is installed, enabled and paired in that profile.")
+            except OSError as e:
+                browser, self._launch_problem = None, f" Could not start Firefox: {e}"
+            self._launch_failed_at = None if browser else time.monotonic()
+            return browser is not None
 
     def no_browser_reason(self) -> str:
         """Why there is no browser to act on, and what would fix it"""
@@ -493,6 +580,9 @@ class FoxMCPServer:
             return
         browser.version = str(data.get('version') or '')
         browser.said_hello = True
+        if browser.app == 'firefox':
+            # A Firefox is here, however it came: an earlier failed start no longer applies
+            self._launch_failed_at, self._launch_problem = None, ""
         browser.agent_profile = bool(data.get('agent_profile'))
         browser.real_input = bool(data.get('real_input'))
         scale = data.get('display_scale')
@@ -781,7 +871,11 @@ class FoxMCPServer:
         sent_to = request.get('to_browser') or self.active_browser
 
         if not self.extension_connection and 'to_browser' not in request:
-            return {"error": self.no_browser_reason()}
+            # Only before any browser was chosen: after the chosen one drops, a
+            # new profile would get requests carrying that one's tab ids
+            never_chosen = self.active_browser is None or not self.active_browser_name
+            if self.launch_firefox is None or not never_chosen or not await self._launch_for_request():
+                return {"error": self.no_browser_reason() + self._launch_problem}
 
         # The tool this request comes from, and the status line its caller gave,
         # so the extension can show on the page what the agent is doing
@@ -1552,6 +1646,14 @@ async def wait_for_parent_to_end(parent_pid: int, interval: float = PARENT_CHECK
     logger.info(f"The client that started this server (pid {parent_pid}) is gone; stopping")
 
 
+def launch_setting(value: str) -> Optional[str]:
+    """FOXMCP_LAUNCH_FIREFOX: off when empty or 0, the default profile for 1 or true, else a profile name"""
+    value = value.strip()
+    if value.lower() in ('', '0', 'false', 'no'):
+        return None
+    return '' if value.lower() in ('1', 'true', 'yes') else value
+
+
 async def main():
     """Main entry point"""
     parser = argparse.ArgumentParser(description='FoxMCP Server - WebSocket server for browser extension')
@@ -1586,6 +1688,11 @@ async def main():
                              'events while showing their effect, so the fallback can report '
                              'success for an action that did nothing. Also '
                              'FOXMCP_REAL_INPUT_ONLY=1.')
+
+    parser.add_argument('--launch-firefox', nargs='?', const='', default=None, metavar='PROFILE',
+                        help='When a tool finds no browser connected, start Firefox (with PROFILE, '
+                             'or the default profile) and wait for its add-on. Also '
+                             'FOXMCP_LAUNCH_FIREFOX=1 or =PROFILE.')
 
     args = parser.parse_args()
 
@@ -1644,7 +1751,9 @@ async def main():
             use_stdio=args.stdio,
             pairing_token=ensure_pairing_token(),
             real_input_only=args.real_input_only
-                or os.environ.get('FOXMCP_REAL_INPUT_ONLY', '').strip().lower() in ('1', 'true', 'yes')
+                or os.environ.get('FOXMCP_REAL_INPUT_ONLY', '').strip().lower() in ('1', 'true', 'yes'),
+            launch_firefox=args.launch_firefox if args.launch_firefox is not None
+                else launch_setting(os.environ.get('FOXMCP_LAUNCH_FIREFOX', ''))
         )
         logger.info(f"Pairing token for the add-ons' options: {PAIRING_TOKEN_FILE}")
         # Before the server listens, so the add-on's first hello can find it

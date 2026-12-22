@@ -236,6 +236,7 @@ Several Firefox profiles can be connected at once. Every other tool acts on the
 active one, and tab, window and bookmark ids belong to that browser.
 - `browsers_list()` - List connected browsers with name, id, add-on version, real input, display scale, and which is active
 - `browsers_select(browser)` - Make a browser active, by its name (case-insensitive) or the start of its id
+- `browsers_open(profile)` - Start Firefox when no browser is connected, or open another profile by name (as about:profiles lists it), wait up to 30 s for its add-on to connect, and act on it. Without a profile it opens the default one, and is refused while a browser is connected. Set `FOXMCP_FIREFOX` to the program's path when Firefox is not where its installer puts it
   - Running request monitors stay with the browser they were started in
 
 ### Debugging Tools
