@@ -16,6 +16,7 @@ import mimetypes
 import re
 import uuid
 import os
+import sys
 import subprocess
 import time
 import json
@@ -193,6 +194,14 @@ def parse_group_properties(title=None, color=None, collapsed=None):
         properties["collapsed"] = collapsed
     return properties
 
+
+def predefined_script_command(script_path: str) -> List[str]:
+    """How to run a predefined script: as a program, except a .py file on Windows,
+    where a shebang means nothing, which runs with this server's Python. Elsewhere
+    the shebang still picks the Python, and with it the script's own packages."""
+    if sys.platform == 'win32' and script_path.lower().endswith('.py'):
+        return [sys.executable, script_path]
+    return [script_path]
 
 class TabInfo(TypedDict):
     """Type definition for tab information from browser extension"""
@@ -3704,7 +3713,9 @@ class FoxMCPTools:
                 logger.warning(f"Predefined script refused: {script_name!r} not found in {scripts_dir!r}")
                 return f"Error: Script '{script_name}' not found in {scripts_dir}"
 
-            if not os.access(script_path, os.X_OK):
+            # A .py file on Windows only needs reading: the server's Python runs it
+            runnable = os.R_OK if predefined_script_command(script_path)[0] == sys.executable else os.X_OK
+            if not os.access(script_path, runnable):
                 logger.warning(f"Predefined script refused: {script_name!r} is not executable")
                 return f"Error: Script '{script_name}' is not executable"
 
@@ -3744,7 +3755,11 @@ class FoxMCPTools:
                 )
                 started_at = time.monotonic()
                 result = subprocess.run(
-                    [script_path] + args_list,
+                    predefined_script_command(script_path) + args_list,
+                    # Not the server's stdin: under --stdio that is the MCP pipe, and on
+                    # Windows a Python started on a pipe another process is reading
+                    # from blocks at startup until the 30 s timeout
+                    stdin=subprocess.DEVNULL,
                     capture_output=True,
                     text=True,
                     timeout=30  # 30 second timeout
