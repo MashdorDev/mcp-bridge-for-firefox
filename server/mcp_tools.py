@@ -2181,7 +2181,14 @@ class FoxMCPTools:
             if started_s is not None and started_s < RECONNECT_WINDOW_S:
                 more = (f"\nThis server started {int(started_s)} s ago, so other browsers may still be "
                         "connecting. Call browsers_list again before concluding one is not running.")
-            return f"Connected browsers ({len(browsers)}):\n" + "\n".join(lines) + more + away
+            unnamed = ""
+            nameless = [b.name for b in browsers if not getattr(b, 'named', True)]
+            if nameless and len(browsers) > 1:
+                # A name like "Firefox f14b" says nothing about which profile it is
+                unnamed = (f"\n{', '.join(nameless)}: no name set, only one from the profile's id. To tell "
+                           "profiles apart, select one and look at its tabs_list, and ask the person to name "
+                           "each in MCP Bridge settings.")
+            return f"Connected browsers ({len(browsers)}):\n" + "\n".join(lines) + more + unnamed + away
 
         @self._tool()
         async def browsers_select(browser: str) -> str:

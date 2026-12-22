@@ -160,6 +160,10 @@ def any_free_port() -> int:
     raise RuntimeError("Found no port free on both IPv4 and IPv6 localhost")
 
 
+# How long to ask Firefox about a tab whose page did not answer
+UNANSWERED_TAB_CHECK_S = 3.0
+
+
 @dataclass
 class BrowserConnection:
     """One connected browser: a Firefox or Thunderbird profile running the add-on"""
@@ -169,6 +173,8 @@ class BrowserConnection:
     version: str = ''
     # Set by the hello; until then name and key are placeholders
     said_hello: bool = False
+    # Whether the person gave this profile a name, rather than it getting one from its id
+    named: bool = True
     # 'firefox', or 'thunderbird' for the Thunderbird add-on, which answers a
     # different set of actions
     app: str = 'firefox'
@@ -498,7 +504,8 @@ class FoxMCPServer:
             browser.real_input_port = 0
         browser.app = str(data.get('app') or 'firefox').lower()[:20]
         instance_id = str(data.get('instance_id') or '')
-        if data.get('name'):
+        browser.named = bool(data.get('name'))
+        if browser.named:
             browser.name = str(data['name'])[:60]
         elif instance_id:
             # From the profile's own id, not the order it connected in: the same
@@ -769,6 +776,9 @@ class FoxMCPServer:
         request_id = request.get('id')
         if not request_id:
             raise ValueError("Request must have an ID")
+        # The browser it goes to, read now: sending takes to_browser out of the
+        # request, and another browser may be active by the time it times out
+        sent_to = request.get('to_browser') or self.active_browser
 
         if not self.extension_connection and 'to_browser' not in request:
             return {"error": self.no_browser_reason()}
@@ -807,12 +817,39 @@ class FoxMCPServer:
             if tab is not None and str(request.get("action", "")).startswith("content."):
                 # One page hanging holds up only itself, so saying which keeps an
                 # agent from concluding the whole browser is stuck
-                return {"error": f"Tab {tab} did not answer in {timeout:.0f} seconds, so its page is probably hung. "
+                # Not for content_wait_for's polls: it has a deadline of its own to
+                # keep, and says what the page was doing when that passes
+                why = ("so its page is probably hung" if request.get("action") == "content.wait_check"
+                       else await self._unanswered_tab_state(tab, sent_to))
+                return {"error": f"Tab {tab} did not answer in {timeout:.0f} seconds, {why}. "
                                  "Other tabs are not affected. navigation_reload or tabs_close clears it"}
             return {"error": f"Request timed out after {timeout} seconds"}
         except Exception as e:
             self.pending_requests.pop(request_id, None)
             return {"error": f"Request failed: {str(e)}"}
+
+    async def _unanswered_tab_state(self, tab_id, browser_key) -> str:
+        """Why a tab's page did not answer, as far as Firefox's own view of the tab tells
+
+        A page that never finished loading (an unreachable site, or a window
+        Firefox is not rendering) needs a different next step from one that
+        loaded and then hung, and "probably hung" alone sent agents reloading.
+        """
+        request = {"id": f"tabstate_{tab_id}_{time.time()}", "type": "request",
+                   "action": "tabs.list", "data": {}, "timestamp": datetime.now().isoformat()}
+        if browser_key:
+            request["to_browser"] = browser_key
+        response = await self.send_request_and_wait(request, timeout=UNANSWERED_TAB_CHECK_S)
+        tabs = (response.get("data") or {}).get("tabs")
+        if "error" in response or tabs is None:
+            return "so its page is probably hung"
+        tab = next((t for t in tabs if t.get("id") == tab_id), None)
+        if tab is None:
+            return "and it is no longer open"
+        if tab.get("status") == "loading":
+            untitled = " and has no title yet" if not tab.get("title") or tab.get("title") == tab.get("url") else ""
+            return f"and Firefox is still loading it{untitled}, so the site may be slow or unreachable"
+        return "so its page is probably hung"
 
     def register_monitor(self, monitor_id: str, session_id: str):
         """Record the MCP client a newly started request monitor belongs to
