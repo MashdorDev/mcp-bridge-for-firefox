@@ -1976,7 +1976,10 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
       case 'clickEffect': {
         const before = pendingClicks.get(data.token);
         pendingClicks.delete(data.token);
-        realInputArrived(data.token).then(async arrived => ({
+        // The page can go while the real click is still being counted; only the first answer is sent
+        const leaving = () => sendResponse({ effect: 'the page is going to a new address' });
+        window.addEventListener('pagehide', leaving, { once: true });
+        realInputArrived(data.token).finally(() => window.removeEventListener('pagehide', leaving)).then(async arrived => ({
           effect: before ? await clickEffect(before) : '',
           notArrived: arrived === false,
         })).then(sendResponse, error => sendResponse({ error: error.message }));
