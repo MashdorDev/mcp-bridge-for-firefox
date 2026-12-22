@@ -771,6 +771,9 @@ async function routeAction(id, action, data) {
     case 'requests':
       await handleRequestsAction(id, action, data);
       break;
+    case 'downloads':
+      await handleDownloadsAction(id, action, data);
+      break;
     case 'test':
       await handleTestAction(id, action, data);
       break;
@@ -935,6 +938,71 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
 });
 
+
+// Download handlers. Private-window downloads never leave the add-on, whatever
+// allowPrivate says: their paths would tell what was done in that window.
+function downloadSummary(item) {
+  return {
+    id: item.id,
+    filename: item.filename,
+    url: item.url,
+    state: item.state,
+    bytes: item.bytesReceived,
+    totalBytes: item.totalBytes,
+    startTime: item.startTime,
+    error: item.error || null,
+    // A paused download reads as interrupted, but it can still be resumed
+    paused: !!item.paused,
+    exists: item.exists,
+  };
+}
+
+async function handleDownloadsAction(id, action, data) {
+  try {
+    switch (action) {
+      case 'downloads.list': {
+        const items = await browser.downloads.search({ orderBy: ['-startTime'] });
+        const limit = Math.min(Math.max(Number(data.limit) || 10, 1), 100);
+        sendResponse(id, action, {
+          downloads: items.filter(item => !item.incognito).slice(0, limit).map(downloadSummary),
+        });
+        break;
+      }
+
+      // One look for a wait: the download with downloadId, or else the newest one
+      // that started in the last sinceMs, is not in skipKeys (already handed to
+      // an earlier wait, as "id@startTime": Firefox numbers downloads from 1 again
+      // after a restart) and, given urlContains, has it in its URL. followId is the
+      // one the wait found before, looked up by id so it cannot drop out of the
+      // window. The server repeats this until the download ends.
+      case 'downloads.check': {
+        const byId = async downloadId => {
+          const [found] = await browser.downloads.search({ id: Number(downloadId) });
+          return found && !found.incognito ? found : null;
+        };
+        let item = null;
+        if (data.downloadId != null) {
+          item = await byId(data.downloadId);
+        } else {
+          const since = Date.now() - Math.max(Number(data.sinceMs) || 0, 0);
+          const needle = typeof data.urlContains === 'string' ? data.urlContains : '';
+          const skip = new Set(Array.isArray(data.skipKeys) ? data.skipKeys : []);
+          const recent = await browser.downloads.search({ orderBy: ['-startTime'], startedAfter: new Date(since).toISOString() });
+          item = recent.find(entry => !entry.incognito && !skip.has(`${entry.id}@${entry.startTime}`)
+            && (!needle || (entry.url || '').includes(needle))) || null;
+        }
+        const followed = data.followId != null ? await byId(data.followId) : null;
+        sendResponse(id, action, { download: item && downloadSummary(item), followed: followed && downloadSummary(followed) });
+        break;
+      }
+
+      default:
+        sendError(id, 'UNKNOWN_ACTION', `Unknown downloads action: ${action}`);
+    }
+  } catch (error) {
+    sendError(id, 'API_ERROR', `Downloads API error: ${error.message}`);
+  }
+}
 
 // History handlers
 async function handleHistoryAction(id, action, data) {

@@ -1,6 +1,6 @@
 # Privacy Policy: MCP Bridge for Firefox
 
-Last updated: 2026-11-09
+Last updated: 2026-12-21
 
 MCP Bridge for Firefox connects your browser to an AI client that you install and run yourself. This page explains what the add-on reads, where it sends it, and what it never does.
 
@@ -11,6 +11,7 @@ Only when your AI client asks for it through one of the add-on's tools, the add-
 - **Website content:** the text, HTML and interactive elements of a page, and screenshots of the visible tab.
 - **Browsing activity:** the URLs and titles of open tabs and windows, and your browsing history.
 - **Bookmarks:** your bookmarks and bookmark folders.
+- **Downloads:** the files you downloaded, with the address each came from and the folder it was saved to. Downloads from private windows are never read.
 - **Website activity:** network requests made by pages, including request bodies and response headers, when request monitoring is turned on.
 - **Authentication information:** request bodies and response headers can contain sign-in data such as form submissions and cookies, when request monitoring is turned on.
 

@@ -18,6 +18,7 @@
     "tabGroups",
     "history",
     "bookmarks",
+    "downloads",
     "activeTab",
     "storage",
     "nativeMessaging",

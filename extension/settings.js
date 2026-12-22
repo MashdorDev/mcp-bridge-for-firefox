@@ -23,6 +23,7 @@ const SETTINGS_DEFAULTS = {
   allowHistory: true,
   allowBookmarks: true,
   allowNetwork: true,
+  allowDownloads: true,
   blockedSites: '',
   allowPrivate: false,
   followAgent: false,
@@ -78,6 +79,7 @@ const ACTION_PERMISSIONS = {
     'bookmarks.update', 'bookmarks.delete'],
   allowNetwork: ['requests.start_monitoring', 'requests.list_captured', 'requests.get_content',
     'requests.stop_monitoring'],
+  allowDownloads: ['downloads.list', 'downloads.check'],
 };
 
 // What each permission is called on the options page and in refusals
@@ -92,6 +94,7 @@ const PERMISSION_NAMES = {
   allowHistory: 'Read and delete history',
   allowBookmarks: 'Read and change bookmarks',
   allowNetwork: 'Watch network requests',
+  allowDownloads: 'See downloads and where they were saved',
 };
 
 const CURSOR_SPEEDS = { slow: 1.5, normal: 1, fast: 0.6 };

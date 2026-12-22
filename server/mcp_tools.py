@@ -80,6 +80,11 @@ WINDOW_SETTLE_DELAYS = (0.2, 0.4, 0.8)
 # content_wait_for: how often it looks, and the longest a caller can ask for
 WAIT_POLL_S = 0.25
 WAIT_MAX_S = 120.0
+DOWNLOAD_POLL_S = 0.5
+# How many already-returned downloads a wait passes over, per browser
+DOWNLOADS_HANDED_MAX = 50
+# A large export can take minutes; the wait still has to end inside a tool call
+DOWNLOAD_WAIT_MAX_S = 600.0
 # A click on one of these is the agent copying, by way of the page's own button.
 # A file called "Copy of report" is not one.
 COPY_BUTTON = re.compile(r'\] (button|a|menuitem) "(copy|העתק)(?! of\b)', re.IGNORECASE)
@@ -280,6 +285,8 @@ class FoxMCPTools:
         self.websocket_server = websocket_server
         self.disabled_groups = self._validate_groups(disabled_groups)
         self.enabled_tools = set(enabled_tools or ())
+        # Download ids content_wait_for_download has returned, by browser
+        self._downloads_handed = {}
 
         # The group each tool belongs to, filled in by _tool as the definitions run.
         #
@@ -2836,6 +2843,103 @@ class FoxMCPTools:
             state = f"The page is {page.get('title')} ({page.get('url')})" if page else "The page did not answer"
             return (f"Timed out after {min(timeout, WAIT_MAX_S):g} s waiting for {what}{' to go' if gone else ''}. {state}"
                     + (f". Last error: {last_error}" if last_error else ""))
+
+        def download_line(item):
+            size = item.get("totalBytes") if item.get("totalBytes", -1) >= 0 else item.get("bytes")
+            notes = [f"{size} bytes" if size is not None else None,
+                     f"error: {item['error']}" if item.get("error") else None,
+                     "file since removed" if item.get("exists") is False else None]
+            notes = ", ".join(note for note in notes if note)
+            return f"- [{item.get('id')}] {item.get('state')}: {item.get('filename')} ({notes}) from {item.get('url')}"
+
+        @self._tool()
+        async def content_list_downloads(limit: int = 10) -> str:
+            """List the newest downloads with the full path each file was saved
+            to. Downloads from private windows are left out
+
+            Args:
+                limit: How many to list, newest first (default: 10, at most 100)
+            """
+            data, error = await page_request({"action": "downloads.list", "data": {"limit": max(1, min(limit, 100))}})
+            if error:
+                return f"Failed to list downloads: {error}"
+            items = data.get("downloads") or []
+            return "\n".join(download_line(item) for item in items) if items else "No downloads"
+
+        @self._tool()
+        async def content_wait_for_download(
+            url_contains: Optional[str] = None, download_id: Optional[int] = None,
+            started_within: float = 10.0, timeout: float = 60.0
+        ) -> str:
+            """Wait for a download to finish and say where the file was saved,
+            for instance after clicking an export button. Call it right after
+            the click: it takes the newest download that started from
+            started_within seconds before the call on, even one that already
+            finished, but not one an earlier wait returned. Run one wait at a
+            time: two at once would both take the newest download
+
+            Args:
+                url_contains: Only a download whose URL has this text
+                download_id: Wait for this download, from content_list_downloads,
+                    instead of the newest one
+                started_within: How many seconds before the call a download may
+                    have started (default: 10). Raise it for a click made earlier
+                timeout: Most seconds to wait (default: 60, at most 600)
+            """
+            if download_id is not None and url_contains:
+                raise ValueError("Give download_id or url_contains, not both")
+            started = time.monotonic()
+            limit = min(max(timeout, 0), DOWNLOAD_WAIT_MAX_S)
+            deadline = started + limit
+            # Downloads an earlier wait already returned, so a second export
+            # clicked soon after is not answered with the first one's file
+            handed = self._downloads_handed.setdefault(CALL_BROWSER.get(), [])
+            item, last_error = None, None
+            while True:
+                if download_id is not None:
+                    query = {"downloadId": download_id}
+                else:
+                    # The look-back grows with the wait, so a download that starts
+                    # late in it is still found
+                    query = {"urlContains": url_contains or "", "skipKeys": list(handed),
+                             "sinceMs": int((max(started_within, 0) + time.monotonic() - started) * 1000),
+                             **({"followId": item["id"]} if item else {})}
+                data, error = await page_request({"action": "downloads.check", "data": query})
+                if error and ("MCP Bridge settings" in error or "paused the agent" in error):
+                    return f"Failed to wait for a download: {error}"
+                last_error = error
+                if data:
+                    # Firefox never fills in endTime, so startTime is all there is
+                    # to tell this click's download from an earlier one. The one
+                    # found before is followed by id; a newer match takes over.
+                    newest, followed = data.get("download"), data.get("followed")
+                    if download_id is not None or item is None:
+                        if newest is None and (item or download_id is not None):
+                            return f"Failed to wait for a download: download {download_id} is no longer in Firefox's list"
+                        item = newest
+                    elif followed is None:
+                        return f"Failed to wait for a download: download {item['id']} is no longer in Firefox's list"
+                    else:
+                        item = followed
+                        if newest and newest["id"] != item["id"] and (newest.get("startTime") or "") > (item.get("startTime") or ""):
+                            item = newest
+                    if item and (item.get("state") == "complete" or
+                                 item.get("state") == "interrupted" and not item.get("paused")):
+                        handed.append(f"{item['id']}@{item.get('startTime')}")
+                        del handed[:-DOWNLOADS_HANDED_MAX]
+                        took = f"after {time.monotonic() - started:.1f} s"
+                        if item["state"] == "complete":
+                            return f"Saved to {item.get('filename')} {took}\n{download_line(item)}"
+                        return f"The download stopped ({item.get('error') or 'interrupted'}) {took}\n{download_line(item)}"
+                if time.monotonic() >= deadline:
+                    break
+                await asyncio.sleep(min(DOWNLOAD_POLL_S, max(deadline - time.monotonic(), 0)))
+            if item:
+                return f"Timed out after {limit:g} s with the download still going\n{download_line(item)}"
+            what = (f"download {download_id}" if download_id is not None else
+                    "download" + (f' whose URL has "{url_contains}"' if url_contains else ""))
+            return (f"Timed out after {limit:g} s: no {what} started in that time or the {started_within:g} s before. "
+                    "Firefox may be asking the person where to save it" + (f". Last error: {last_error}" if last_error else ""))
 
         @self._tool()
         async def content_dialogs(tab_id: int) -> str:
