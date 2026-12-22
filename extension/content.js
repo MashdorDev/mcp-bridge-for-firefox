@@ -603,7 +603,18 @@ function coverOf(el) {
 // What a click changed: at once if something already has, else after a moment
 // for the page to react, since most clicks do nothing visible to these checks
 const CLICK_EFFECT_MS = [80, 300];
-async function clickEffect(before) {
+// A click that leaves the page answers as it goes: a reply sent after the
+// page is gone never arrives, and the call then waits out its timeout
+function clickEffect(before) {
+  return new Promise((resolve, reject) => {
+    const leaving = () => resolve('the page is going to a new address');
+    window.addEventListener('pagehide', leaving, { once: true });
+    clickOutcome(before).then(resolve, reject)
+      .finally(() => window.removeEventListener('pagehide', leaving));
+  });
+}
+
+async function clickOutcome(before) {
   await pause(CLICK_EFFECT_MS[0]);
   const seen = pageState(before.el && before.el.isConnected ? before.el : null);
   // Only a change that is the outcome: focus and aria-expanded move first, and
@@ -1965,7 +1976,10 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
       case 'clickEffect': {
         const before = pendingClicks.get(data.token);
         pendingClicks.delete(data.token);
-        realInputArrived(data.token).then(async arrived => ({
+        // The page can go while the real click is still being counted; only the first answer is sent
+        const leaving = () => sendResponse({ effect: 'the page is going to a new address' });
+        window.addEventListener('pagehide', leaving, { once: true });
+        realInputArrived(data.token).finally(() => window.removeEventListener('pagehide', leaving)).then(async arrived => ({
           effect: before ? await clickEffect(before) : '',
           notArrived: arrived === false,
         })).then(sendResponse, error => sendResponse({ error: error.message }));
