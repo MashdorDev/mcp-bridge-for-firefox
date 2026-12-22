@@ -7,7 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **A predefined script reads the page's console.** `predefined-ex/read-console.py` records what a page logs and its uncaught errors from the first call on, for `content_execute_predefined`. Ported from upstream FoxMCP. (FOXMCP-7, #98)
+
 ### Fixed
+- **Predefined scripts written in Python run on Windows.** On Windows a script ending in `.py` now runs with the server's own Python (elsewhere its shebang still decides), and no script gets the server's input: under `--stdio` that is the MCP pipe, and a Python script started on it hung until the 30-second timeout.
 - **On Windows a `--stdio` server exits when its client is gone.** The 1.17.0 check watched the server's parent, which on Windows is the venv's python.exe or uv's launcher, and that stays alive after Claude exits. The server now watches the first process above those launchers, so it stops within about 3 seconds even when something keeps its input open. (FOXMCP-9)
 
 ## [1.18.0] - 2026-12-21

@@ -251,6 +251,26 @@ Create a collection of useful scripts:
 ```
 See `predefined-ex/dom-summarize.sh` for full implementation.
 
+**`read-console.py`** - Read what the page logged to its console:
+
+Recording starts with the first call on a page, because wrapping `console` on every page from the
+start would change stack locations and cost time on pages nobody is debugging, and it ends when
+the tab navigates. So call it once before the action to debug, and again afterwards:
+```json
+{"name": "content_execute_predefined", "arguments": {"tab_id": 123,
+ "script_name": "read-console.py", "script_args": "[\"--level\", \"error\", \"--clear\"]"}}
+```
+Arguments: `[--level log|info|warn|error|debug|uncaught] [--pattern TEXT] [--limit 1-500] [--clear]`.
+It answers `{"started": true, "entries": []}` on that first call and then the entries
+(`log`, `info`, `warn`, `error`, `debug`, plus `uncaught` errors and unhandled promise rejections,
+which `--level error` includes). At most 500 entries are kept, each cut to 2,000 characters.
+The recorder is installed by the page's own `eval`, so it survives an add-on update or reload.
+On a page whose security policy blocks `eval` it records from the add-on instead, and the result
+carries a `note`: there, an add-on update before the tab navigates leaves the page's console
+calls failing until the tab is reloaded. Methods the page froze are listed as `unrecorded`.
+On Windows, scripts ending in `.py` run with the server's own Python; elsewhere their shebang
+picks the Python. Ported from upstream FoxMCP.
+
 **`extract_links.sh`** - Extract all links from page:
 ```bash
 #!/bin/bash
