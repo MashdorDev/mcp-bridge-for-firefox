@@ -186,14 +186,17 @@ jobs:
       # --channel=listed submits the version to the public AMO listing, where it
       # enters Mozilla's review queue. --approval-timeout=0 returns as soon as
       # the upload is accepted instead of blocking the runner until a human at
-      # Mozilla gets to it.
+      # Mozilla gets to it. The metadata carries the listing summary, license,
+      # reviewer notes and the CHANGELOG section as the version's release notes.
       - name: Submit the version
         env:
           WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
           WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
         run: |
+          scripts/release-notes.sh "${{ needs.verify.outputs.version }}" --amo amo-metadata.json > "$RUNNER_TEMP/amo-metadata.json"
           web-ext sign \
             --channel=listed \
             --source-dir=dist/extension \
             --artifacts-dir=dist/signed \
+            --amo-metadata="$RUNNER_TEMP/amo-metadata.json" \
             --approval-timeout=0

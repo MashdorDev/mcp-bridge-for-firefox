@@ -7,12 +7,17 @@
 # workflow stops rather than publishing a release with empty notes.
 #
 # Usage: scripts/release-notes.sh 1.2.0     (no leading "v")
+#        scripts/release-notes.sh 1.2.0 --amo amo-metadata.json
+#
+# With --amo it prints that metadata file with the notes, as plain text, added
+# as version.release_notes and the version filled in for "<this version>" in
+# the reviewer notes, for web-ext sign --amo-metadata.
 
 set -euo pipefail
 
 version="${1:-}"
-if [ -z "$version" ]; then
-    echo "usage: $0 <version>   e.g. $0 1.2.0" >&2
+if [ -z "$version" ] || { [ $# -gt 1 ] && { [ "$2" != --amo ] || [ -z "${3:-}" ]; }; }; then
+    echo "usage: $0 <version> [--amo <metadata.json>]   e.g. $0 1.2.0" >&2
     exit 2
 fi
 
@@ -39,4 +44,23 @@ if [ -z "$notes" ]; then
     exit 1
 fi
 
-printf '%s\n' "$notes"
+if [ "${2:-}" != --amo ]; then
+    printf '%s\n' "$notes"
+    exit 0
+fi
+
+# AMO shows release notes as plain text: headings become "Added:", links keep
+# their address, and a wrapped line joins its list item (a nested "  - " stays).
+jq --arg notes "$notes" --arg version "$version" '
+    ($notes
+     | split("\n")
+     | map(if startswith("### ") then .[4:] + ":" else . end)
+     | join("\n")
+     | gsub("\\[(?<text>[^]]+)\\]\\((?<url>[^)]+)\\)";
+            if (.url | test("^https?:")) then "\(.text) (\(.url))" else .text end)
+     | gsub("\\*\\*(?<bold>[^*]+)\\*\\*"; .bold)
+     | gsub("`(?<code>[^`]+)`"; .code)
+     | gsub("\n {2,}(?=[^-\\s])"; " ")) as $plain
+    | .version.release_notes = {"en-US": $plain}
+    | .version.approval_notes |= gsub("<this version>"; $version)
+' "$3"
