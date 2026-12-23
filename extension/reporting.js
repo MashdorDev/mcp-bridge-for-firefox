@@ -10,7 +10,7 @@
 
 const REPORT_ENDPOINT = 'https://glitchtip.dorzairi.com/api/12/envelope/?sentry_key=3187eccdccc64642839c1d755261afce&sentry_version=7';
 const REPORT_DATA_PERMISSION = 'technicalAndInteraction';
-const MAX_REPORTS_PER_SESSION = 20; // a failing action retried in a loop should not send hundreds
+const MAX_REPORTS_PER_SESSION = 5; // a failing action retried in a loop should not send hundreds
 
 // Codes that mean the add-on or Firefox failed. The rest are the agent's
 // mistakes (INVALID_PARAMETER), the person's settings (NOT_ALLOWED) or the
@@ -75,10 +75,9 @@ async function hasReportConsent() {
   const { errorReports } = await browser.storage.local.get({ errorReports: false });
   if (!errorReports) return false;
   // The grant can be withdrawn in about:addons at any time, which wins over the
-  // setting. A Firefox too old to have the grant sends nothing: an imported
-  // setting alone is not consent.
-  const permissions = await browser.permissions.getAll();
-  return Boolean(permissions.data_collection && permissions.data_collection.includes(REPORT_DATA_PERMISSION));
+  // setting. A Firefox too old to have the grant rejects the question and sends
+  // nothing: an imported setting alone is not consent.
+  return browser.permissions.contains({ data_collection: [REPORT_DATA_PERMISSION] }).catch(() => false);
 }
 
 async function sendReport(event) {

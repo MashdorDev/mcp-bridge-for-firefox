@@ -78,10 +78,10 @@ SEND = """
 const sent = [];
 globalThis.browser = {
   storage: {local: {get: async () => ({errorReports: %s})}},
-  permissions: {getAll: async () => (%s)},
+  permissions: {contains: async ({data_collection}) => { %s }},
   runtime: {getManifest: () => ({version: '0.0.0'})},
 };
-globalThis.fetch = async (url, init) => { sent.push(JSON.parse(init.body.split(String.fromCharCode(10))[2]).fingerprint[0]); };
+globalThis.fetch = async (url, init) => { sent.push({url, init}); };
 const r = require(%s);
 (async () => {
   await Promise.all(Array.from({length: 30}, (_, i) => r.reportActionError('API_ERROR', i < 25 ? 'tabs.list' : 'tabs.a' + i)));
@@ -89,21 +89,37 @@ const r = require(%s);
 })();
 """
 
+GRANTED = "return data_collection.length === 1 && data_collection[0] === 'technicalAndInteraction';"
 
-def send_burst(setting, permissions):
-    script = SEND % (setting, permissions, json.dumps(os.path.abspath(REPORTING_JS)))
+
+def send_burst(setting, contains):
+    script = SEND % (setting, contains, json.dumps(os.path.abspath(REPORTING_JS)))
     return json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
 
 
-def test_failures_arriving_together_send_one_report_each():
-    sent = send_burst("true", "{data_collection: ['technicalAndInteraction']}")
-    assert sorted(sent) == ["API_ERROR tabs.a25", "API_ERROR tabs.a26", "API_ERROR tabs.a27", "API_ERROR tabs.a28", "API_ERROR tabs.a29", "API_ERROR tabs.list"]
+def fingerprints(sent):
+    return [json.loads(s["init"]["body"].split("\n")[2])["fingerprint"][0] for s in sent]
 
 
-@pytest.mark.parametrize("setting,permissions", [
-    ("false", "{data_collection: ['technicalAndInteraction']}"),
-    ("true", "{data_collection: []}"),
-    ("true", "{permissions: [], origins: []}"),  # a Firefox with no data-collection grants
+def test_failures_arriving_together_send_one_report_each_up_to_five():
+    sent = fingerprints(send_burst("true", GRANTED))
+    assert len(sent) == 5 and len(set(sent)) == 5
+    assert "API_ERROR tabs.list" in sent
+
+
+def test_report_goes_out_without_cookies_referrer_or_origin():
+    report = send_burst("true", GRANTED)[0]
+    assert report["url"].startswith("https://glitchtip.dorzairi.com/api/12/envelope/")
+    init = report["init"]
+    assert (init["mode"], init["credentials"], init["referrerPolicy"]) == ("no-cors", "omit", "no-referrer")
+    event = json.loads(init["body"].split("\n")[2])
+    assert not {"user", "request", "contexts", "breadcrumbs", "server_name"} & set(event)
+
+
+@pytest.mark.parametrize("setting,contains", [
+    ("false", GRANTED),
+    ("true", "return false;"),
+    ("true", "throw new Error('Unexpected property data_collection');"),  # a Firefox with no data-collection grants
 ])
-def test_nothing_is_sent_without_the_setting_and_the_grant(setting, permissions):
-    assert send_burst(setting, permissions) == []
+def test_nothing_is_sent_without_the_setting_and_the_grant(setting, contains):
+    assert send_burst(setting, contains) == []
