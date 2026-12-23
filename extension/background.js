@@ -14,9 +14,11 @@ window.addEventListener('unhandledrejection', event => reportCrash(event.reason)
 
 // A new install opens the welcome page, which says how to connect an MCP
 // client; an update leaves its version for the popup's what's-new note
-// (whatsnew.js). A temporary install is a developer's web-ext run.
+// (whatsnew.js). Only a person's own install gets the page: a temporary
+// add-on (web-ext) or one dropped into the profile (the test suite on CI)
+// would put an extra tab in front of every test.
 browser.runtime.onInstalled.addListener(async details => {
-  if (details.reason === 'install' && !details.temporary) {
+  if (details.reason === 'install' && (await browser.management.getSelf()).installType === 'normal') {
     browser.tabs.create({ url: browser.runtime.getURL('welcome/welcome.html') });
   }
   const current = browser.runtime.getManifest().version;
