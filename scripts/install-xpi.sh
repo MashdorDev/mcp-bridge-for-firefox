@@ -103,7 +103,9 @@ if [ -f "$USER_JS" ] && grep -q "xpinstall.signatures.required" "$USER_JS"; then
         info "Preference already set correctly in user.js"
     else
         info "Updating existing xpinstall.signatures.required preference..."
-        sed -i 's/user_pref("xpinstall.signatures.required".*);/user_pref("xpinstall.signatures.required", false);/' "$USER_JS"
+        # No -i: GNU sed takes it bare, BSD sed (macOS) reads the next argument as a backup suffix
+        sed 's/user_pref("xpinstall.signatures.required".*);/user_pref("xpinstall.signatures.required", false);/' "$USER_JS" > "$USER_JS.tmp"
+        mv "$USER_JS.tmp" "$USER_JS"
     fi
 else
     # Add new preference
