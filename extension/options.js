@@ -108,8 +108,8 @@ const REPORT_GRANT = { permissions: [], origins: [], data_collection: ['technica
 
 // Reports need the setting and Firefox's data-collection grant (reporting.js)
 async function reportsAllowed(setting) {
-  const permissions = await browser.permissions.getAll();
-  return Boolean(setting && permissions.data_collection && permissions.data_collection.includes('technicalAndInteraction'));
+  if (!setting) return false;
+  return browser.permissions.contains({ data_collection: REPORT_GRANT.data_collection }).catch(() => false);
 }
 
 // Firefox asks for the grant, which has to come from this click. The answer

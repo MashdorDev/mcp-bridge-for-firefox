@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Fewer error reports, each checked against Firefox's grant.** With "Send error reports" on, a failing action retried in a loop now sends at most 5 reports each time Firefox starts instead of 20, and every report first asks Firefox whether the technical data permission is still given. (FOXMCP-12)
+
 ## [1.18.1] - 2026-12-21
 
 ### Added

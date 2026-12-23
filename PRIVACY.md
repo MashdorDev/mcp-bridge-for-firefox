@@ -31,7 +31,7 @@ A report goes to the developer's own GlitchTip server at `glitchtip.dorzairi.com
 - for an action that failed: which action it was (for example `tabs.captureVisibleTab`) and its error code (for example `CAPTURE_ERROR`);
 - for a crash: the type of error and where in the add-on's own code it happened (file names, line numbers and function names).
 
-A report never contains an error message, a page's content, a URL or page title, a file path, anything the agent sent, or anything that identifies you or your device. Like any request, it reaches the server with your IP address; the add-on does not put it in the report, and GlitchTip keeps it only with the last part removed (for example `203.0.113.0`). At most 20 reports are sent each time Firefox starts, and the same failure is sent only once.
+A report never contains an error message, a page's content, a URL or page title, a file path, anything the agent sent, or anything that identifies you or your device. Like any request, it reaches the server with your IP address; the add-on does not put it in the report, and GlitchTip keeps it only with the last part removed (for example `203.0.113.0`). At most 5 reports are sent each time Firefox starts, and the same failure is sent only once.
 
 ## What we never do
 
