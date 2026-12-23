@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Welcome to MCP Bridge for Firefox</title>
+  <link rel="icon" href="../icons/icon-32.png">
+  <link rel="stylesheet" href="../ui.css">
+  <style>
+    body { font-size: 14px; }
+    main { max-width: 640px; margin: 0 auto; padding: 32px 24px 48px; }
+    header { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+    header img { width: 48px; height: 48px; }
+    h1 { font-size: 22px; }
+    h2 { font-size: 15px; margin-bottom: 6px; }
+    section { padding: 16px 0; border-top: 1px solid var(--border); }
+    p { margin: 0 0 8px; }
+    .status { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+    .copyable { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 8px; }
+    pre { flex: 1; margin: 0; padding: 8px 10px; border-radius: var(--radius); border: 1px solid var(--border);
+      background: var(--bg-raised); font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+    ul { margin: 0; padding-left: 20px; }
+    .actions { margin: 12px 0 0; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <img src="../icons/icon-96.png" alt="">
+      <div>
+        <h1>MCP Bridge for Firefox is installed</h1>
+        <span id="version" class="muted"></span>
+      </div>
+    </header>
+
+    <p>The add-on lets an AI client such as Claude Code, Claude Desktop or Cursor use this Firefox: read pages, click, type, upload files and take screenshots. It needs a small server that your AI client starts. Set that up once on this computer.</p>
+
+    <div class="status" aria-live="polite"><span id="dot" class="dot"></span><span id="statusText">No server connected yet</span></div>
+
+    <section>
+      <h2>Claude Code</h2>
+      <p>Ask Claude Code to do the setup:</p>
+      <div class="copyable"><pre id="setupRequest"></pre><button data-copy="setupRequest">Copy</button></div>
+      <p>Or install the plugin yourself, from the <code>/plugin</code> menu or a terminal:</p>
+      <div class="copyable"><pre id="pluginCommands">claude plugin marketplace add MashdorDev/mcp-bridge-for-firefox
+claude plugin install firefox@mcp-bridge-for-firefox</pre><button data-copy="pluginCommands">Copy</button></div>
+      <p class="muted">Then quit Claude Code and start it again (<code>claude --continue</code> keeps the conversation). A session that was already running never picks up the new tools.</p>
+    </section>
+
+    <section>
+      <h2>Cursor, Claude Desktop, VS Code and other clients</h2>
+      <p>Add this server to the client's <code>mcp.json</code>. It needs <a href="https://docs.astral.sh/uv/" target="_blank" rel="noopener">uv</a>.</p>
+      <div class="copyable"><pre id="mcpJson"></pre><button data-copy="mcpJson">Copy</button></div>
+    </section>
+
+    <section>
+      <h2>Before you start</h2>
+      <ul>
+        <li>Page content, tab addresses, bookmarks and history go only to the server on this computer, and from there to the AI client you connected. Nothing is sent to the developer.</li>
+        <li>Running scripts in pages is off until you turn it on in the settings. Everything else works without it.</li>
+        <li>Use it with AI clients you trust, and consider a separate Firefox profile for agent work.</li>
+      </ul>
+      <p class="actions"><button id="settings" class="primary">Settings</button></p>
+    </section>
+
+    <section>
+      <h2>Docs</h2>
+      <ul>
+        <li><a href="https://github.com/MashdorDev/mcp-bridge-for-firefox#install" target="_blank" rel="noopener">Install and connect</a></li>
+        <li><a href="https://github.com/MashdorDev/mcp-bridge-for-firefox/blob/mcp-bridge/docs/api-reference.md" target="_blank" rel="noopener">Tools reference</a></li>
+        <li><a href="https://github.com/MashdorDev/mcp-bridge-for-firefox/blob/mcp-bridge/docs/configuration.md" target="_blank" rel="noopener">Configuration, several profiles and pairing</a></li>
+        <li><a href="https://github.com/MashdorDev/mcp-bridge-for-firefox/blob/mcp-bridge/PRIVACY.md" target="_blank" rel="noopener">Privacy policy</a></li>
+      </ul>
+    </section>
+  </main>
+
+  <script src="welcome.js"></script>
+</body>
+</html>

@@ -32,6 +32,7 @@
     "scripts": [
       "settings.js",
       "reporting.js",
+      "whatsnew.js",
       "background.js"
     ],
     "persistent": true

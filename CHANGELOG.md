@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **A welcome page on install.** Installing the add-on opens a page that says how to connect Claude Code, Cursor, Claude Desktop or another MCP client, with the request, commands and `mcp.json` ready to copy, and shows when a client has connected. (FOXMCP-13)
+- **What's new after an update.** The toolbar popup shows the release's highlights once after the add-on updates. (FOXMCP-13)
+
 ### Changed
 - **Fewer error reports, each checked against Firefox's grant.** With "Send error reports" on, a failing action retried in a loop now sends at most 5 reports each time Firefox starts instead of 20, and every report first asks Firefox whether the technical data permission is still given. (FOXMCP-12)
 

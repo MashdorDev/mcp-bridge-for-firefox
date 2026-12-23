@@ -28,6 +28,12 @@
     .setup-alt { margin: 8px 0 0; font-size: 12px; }
     #setupRequest { margin: 0 0 8px; padding: 8px; border-radius: var(--radius); border: 1px solid var(--border);
       background: var(--bg-raised); font-size: 11px; white-space: pre-wrap; word-break: break-all; user-select: all; }
+    #whatsNew { background: var(--bg-raised); }
+    #whatsNew .row { align-items: baseline; }
+    #whatsNew h2 { font-size: 13px; }
+    #whatsNewList { margin: 6px 0 0; padding-left: 18px; }
+    #whatsNewList li + li { margin-top: 4px; }
+    #dismissWhatsNew { padding: 2px 8px; font-size: 12px; }
     footer { display: flex; gap: 8px; justify-content: flex-end; padding: 10px 14px 12px; border-top: 1px solid var(--border); }
   </style>
 </head>
@@ -36,6 +42,14 @@
     <h1>MCP Bridge for Firefox</h1>
     <span id="version" class="muted"></span>
   </header>
+
+  <section id="whatsNew" hidden>
+    <div class="row">
+      <h2 id="whatsNewTitle"></h2>
+      <button id="dismissWhatsNew">OK</button>
+    </div>
+    <ul id="whatsNewList"></ul>
+  </section>
 
   <section aria-live="polite">
     <div class="status"><span id="dot" class="dot"></span><span id="statusText">Not connected</span></div>
@@ -74,6 +88,7 @@
   </footer>
 
   <script src="../settings.js"></script>
+  <script src="../whatsnew.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>
