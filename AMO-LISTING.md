@@ -54,7 +54,7 @@ Open source under the MIT license, based on FoxMCP by ThinkerYzu.
 - Category: Web Development. No tags.
 - Homepage and support site: https://github.com/MashdorDev/mcp-bridge-for-firefox. No support email.
 - License: MIT.
-- `amo-metadata.json` holds the summary, category, license and reviewer notes, for `web-ext sign --channel=listed --amo-metadata amo-metadata.json` (the release workflow does not pass it yet). Replace `<this version>` in the notes with the version being submitted.
+- `amo-metadata.json` holds the summary, category, license and reviewer notes. The release workflow's AMO job passes it to `web-ext sign --amo-metadata` through `scripts/release-notes.sh <version> --amo amo-metadata.json`, which adds the CHANGELOG section as the version's release notes and fills in `<this version>` in the reviewer notes. Signing by hand, run that script and pass its output the same way.
 - Privacy policy: the listing has one. Keep it the same as [PRIVACY.md](PRIVACY.md), which covers the opt-in error reports since 1.17.0.
 
 ## Screenshots
