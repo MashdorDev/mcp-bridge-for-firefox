@@ -12,6 +12,19 @@ let isConnected = false;
 window.addEventListener('error', event => reportCrash(event.error));
 window.addEventListener('unhandledrejection', event => reportCrash(event.reason));
 
+// A new install opens the welcome page, which says how to connect an MCP
+// client; an update leaves its version for the popup's what's-new note
+// (whatsnew.js). A temporary install is a developer's web-ext run.
+browser.runtime.onInstalled.addListener(async details => {
+  if (details.reason === 'install' && !details.temporary) {
+    browser.tabs.create({ url: browser.runtime.getURL('welcome/welcome.html') });
+  }
+  const current = browser.runtime.getManifest().version;
+  const { lastSeenVersion } = await browser.storage.local.get({ lastSeenVersion: null });
+  const remember = versionToRemember(details, current, lastSeenVersion);
+  if (remember) await browser.storage.local.set({ lastSeenVersion: remember });
+});
+
 // The person's settings (settings.js), kept current as they change them
 let settings = { ...SETTINGS_DEFAULTS };
 loadSettings().then(saved => { settings = saved; updateBadge(); });

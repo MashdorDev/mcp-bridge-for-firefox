@@ -78,6 +78,25 @@ async function render() {
   $('pausedNote').hidden = !paused;
 }
 
+// Shown once: opening the popup is the acknowledgement, so the version is
+// marked seen as the note renders
+async function showWhatsNew() {
+  const current = browser.runtime.getManifest().version;
+  const { lastSeenVersion } = await browser.storage.local.get({ lastSeenVersion: null });
+  if (!lastSeenVersion || lastSeenVersion === current) return;
+  const entries = highlightsSince(lastSeenVersion, current);
+  $('whatsNewTitle').textContent = entries.length ? `New in ${entries[0].version}` : `Updated to ${current}`;
+  $('whatsNewList').replaceChildren(...entries.flatMap(entry => entry.highlights.map(text => {
+    const item = document.createElement('li');
+    item.textContent = text;
+    return item;
+  })));
+  $('whatsNew').hidden = false;
+  await browser.storage.local.set({ lastSeenVersion: current });
+}
+
+$('dismissWhatsNew').addEventListener('click', () => { $('whatsNew').hidden = true; });
+
 $('version').textContent = `v${browser.runtime.getManifest().version}`;
 $('setupRequest').textContent = SETUP_REQUEST;
 
@@ -113,3 +132,4 @@ $('rename').addEventListener('click', event => {
 });
 
 render();
+showWhatsNew();
