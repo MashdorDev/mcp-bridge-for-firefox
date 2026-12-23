@@ -1,0 +1,28 @@
+/* The dark ground and orange accent of the AMO slides, the add-on's own dark accent */
+:root {
+  --ground: #1c1b21;
+  --text: #f4f3f7;
+  --muted: #a9a8b3;
+  --accent: #d97757;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body {
+  background: radial-gradient(ellipse 70% 60% at 50% 110%, #4a2a20 0%, var(--ground) 70%);
+  color: var(--text);
+  font-family: -apple-system, "Segoe UI", system-ui, sans-serif;
+}
+
+.accent { color: var(--accent); }
+/* A capture of one add-on page, cut to the part that page draws */
+.capture {
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid #45444f;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+}
+.capture img { display: block; }
+.brand { display: flex; align-items: center; gap: 14px; }
+.brand img { display: block; }
+.brand .name { font-weight: 700; }
